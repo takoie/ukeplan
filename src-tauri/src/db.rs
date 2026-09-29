@@ -72,6 +72,13 @@ pub fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
             navn TEXT PRIMARY KEY,
             dager TEXT,
             leksedager TEXT
+        );
+        -- Små brukervalg som må overleve at appen lukkes (f.eks. periodeplanens uker og
+        -- sist brukte fag). Ligger i databasen fordi localStorage i webviewen skrives
+        -- forsinket til disk og kan gå tapt når appen avsluttes rett etterpå.
+        CREATE TABLE IF NOT EXISTS innstillinger (
+            nokkel TEXT PRIMARY KEY,
+            verdi TEXT NOT NULL
         );",
     )?;
 
@@ -146,6 +153,25 @@ pub struct PlanForrige {
     pub arbeidskrav: Option<String>,
     #[serde(rename = "visningsUke")]
     pub visnings_uke: i64,
+}
+
+/// Plan med periodetilhørighet, brukt av stabelvisningen (flere uker under hverandre).
+#[derive(Debug, Serialize)]
+pub struct PlanStabel {
+    pub id: i64,
+    pub uke: i64,
+    #[serde(rename = "år")]
+    pub ar: i64,
+    pub fag: String,
+    pub tema: Option<String>,
+    pub aktivitet: Option<String>,
+    pub arbeidskrav: Option<String>,
+    #[serde(rename = "periodeId")]
+    pub periode_id: Option<i64>,
+    #[serde(rename = "periodeStart")]
+    pub periode_start: Option<i64>,
+    #[serde(rename = "periodeSlutt")]
+    pub periode_slutt: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]

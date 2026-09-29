@@ -342,6 +342,42 @@ pub fn hent_planer_periode(fag: String, aar: i64, start: i64, slutt: i64) -> Res
     result
 }
 
+/// Planer for et ukeintervall i stigende rekkefølge, med periodetilhørighet
+/// (hele periodens intervall, også utenfor det etterspurte området).
+#[tauri::command]
+pub fn hent_planer_stabel(fag: String, aar: i64, start: i64, slutt: i64) -> Result<Vec<db::PlanStabel>, String> {
+    let conn = db::get_connection().map_err(|e| e.to_string())?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT p.id, p.uke, p.år, p.fag, p.tema, p.aktivitet, p.arbeidskrav, p.periode_id,
+                    (SELECT MIN(q.uke) FROM planer q WHERE q.fag = p.fag AND q.år = p.år AND q.periode_id = p.periode_id),
+                    (SELECT MAX(q.uke) FROM planer q WHERE q.fag = p.fag AND q.år = p.år AND q.periode_id = p.periode_id)
+             FROM planer p
+             WHERE p.fag=?1 AND p.år=?2 AND p.uke >= ?3 AND p.uke <= ?4
+             ORDER BY p.uke ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let result = stmt
+        .query_map(params![fag, aar, start, slutt], |row| {
+            Ok(db::PlanStabel {
+                id: row.get(0)?,
+                uke: row.get(1)?,
+                ar: row.get(2)?,
+                fag: row.get(3)?,
+                tema: row.get(4)?,
+                aktivitet: row.get(5)?,
+                arbeidskrav: row.get(6)?,
+                periode_id: row.get(7)?,
+                periode_start: row.get(8)?,
+                periode_slutt: row.get(9)?,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string());
+    result
+}
+
 #[tauri::command]
 pub fn sok_planer(fag: String, q: String) -> Result<Vec<Plan>, String> {
     let conn = db::get_connection().map_err(|e| e.to_string())?;
@@ -497,6 +533,42 @@ fn har_reelt_innhold(
 
 /// Intervallet (min/maks uke) og id-en for perioden en gitt uke tilhører.
 /// Brukes til banneret i ukeeditoren. Returnerer None hvis uka ikke er koblet.
+#[tauri::command]
+pub fn hent_innstillinger() -> Result<std::collections::HashMap<String, String>, String> {
+    let conn = db::get_connection().map_err(|e| e.to_string())?;
+    let mut stmt = conn
+        .prepare("SELECT nokkel, verdi FROM innstillinger")
+        .map_err(|e| e.to_string())?;
+    let rader = stmt
+        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+        .map_err(|e| e.to_string())?;
+    let mut ut = std::collections::HashMap::new();
+    for r in rader {
+        let (k, v) = r.map_err(|e| e.to_string())?;
+        ut.insert(k, v);
+    }
+    Ok(ut)
+}
+
+#[tauri::command]
+pub fn lagre_innstilling(nokkel: String, verdi: String) -> Result<(), String> {
+    let conn = db::get_connection().map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT OR REPLACE INTO innstillinger (nokkel, verdi) VALUES (?1, ?2)",
+        params![nokkel, verdi],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn slett_innstilling(nokkel: String) -> Result<(), String> {
+    let conn = db::get_connection().map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM innstillinger WHERE nokkel=?1", params![nokkel])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[tauri::command]
 pub fn hent_periode_for_uke(
     fag: String,

@@ -1,6 +1,6 @@
 [package]
 name = "ukeplanlager"
-version = "2.8.1"
+version = "2.9.0"
 description = "Verktøy for ukeplanlegging"
 authors = ["Stian Taknæs"]
 edition = "2021"
@@ -31,3 +31,30 @@ lto = false
 opt-level = 1
 strip = true
 split-debuginfo = "off"
+
+# Bildehåndteringen i PDF-eksporten (PNG-dekoding, skalering, komprimering) er ca. 10x tregere i
+# uoptimert dev-bygg. Bare disse crate-ene optimaliseres i dev, så resten av dev-bygget er like raskt.
+[profile.dev.package.printpdf]
+opt-level = 3
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+[profile.dev.package.simd-adler32]
+opt-level = 3
+[profile.dev.package.lopdf]
+opt-level = 3
+[profile.dev.package.moxcms]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.zune-core]
+opt-level = 3

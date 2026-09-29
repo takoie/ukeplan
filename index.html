@@ -64,7 +64,7 @@
                         fag</span></div>
 
                 <div class="sidebar-version-container">
-                    <span class="sidebar-version-text" id="sidebar-version">v2.8.1</span>
+                    <span class="sidebar-version-text" id="sidebar-version">v2.9.0</span>
                 </div>
                 <div class="sidebar-divider"></div>
 
@@ -130,6 +130,10 @@
                 <div id="periode-banner" class="periode-banner" style="display: none;">
                     <i class="fas fa-layer-group"></i>
                     <span id="periode-banner-tekst"></span>
+                    <button class="btn btn-small" id="periode-stabel-btn"
+                        title="Viser alle ukene som egne bokser under hverandre. Koblingen fjernes, og hver uke beholder innholdet den har nå.">
+                        <i class="fas fa-table-list"></i> Vis alle uker under hverandre
+                    </button>
                     <button class="btn btn-small" id="periode-endre-btn">
                         <i class="fas fa-pen"></i> Endre uker
                     </button>
@@ -138,7 +142,24 @@
                     </button>
                 </div>
 
-                <div class="editor-grid">
+                <div id="stabel-banner" class="periode-banner" style="display: none;">
+                    <i class="fas fa-layer-group"></i>
+                    <span id="stabel-banner-tekst"></span>
+                    <button class="btn btn-small" id="stabel-delt-btn"
+                        title="Bytt til én felles boks som gjelder alle ukene i intervallet.">
+                        <i class="fas fa-square"></i> Én felles boks
+                    </button>
+                    <button class="btn btn-small" id="stabel-endre-btn">
+                        <i class="fas fa-pen"></i> Endre uker
+                    </button>
+                    <button class="btn btn-small btn-secondary" id="stabel-avslutt-btn">
+                        <i class="fas fa-xmark"></i> Avslutt
+                    </button>
+                </div>
+
+                <div id="stabel-editor" style="display: none;"></div>
+
+                <div class="editor-grid" id="editor-grid-enkel">
                     <div>
                         <div class="col-header col-uke" id="header-col-uke">Uke</div>
                         <div class="col-uke-content glass-panel">
@@ -180,9 +201,11 @@
                 <div class="toolbar-row">
                     <div class="toolbar-group" style="height: 36px;">
                         <label style="color: #cbd5e1; font-size: 12px;">Uke:</label>
+                        <i class="fas fa-chevron-left week-nav-btn" id="preview-uke-forrige" title="Forrige uke"></i>
                         <input type="number" id="preview-uke-input"
-                            style="width: 60px; margin: 0; height: 36px; box-sizing: border-box;"
-                            class="glass-input" min="1" max="53" autocomplete="off">
+                            style="width: 52px; margin: 0; height: 36px; box-sizing: border-box;"
+                            class="glass-input preview-uke-felt" min="1" max="53" autocomplete="off">
+                        <i class="fas fa-chevron-right week-nav-btn" id="preview-uke-neste" title="Neste uke"></i>
                     </div>
                     <select id="preview-fag-select"
                         style="width: 160px; margin: 0; height: 36px; box-sizing: border-box; flex-shrink: 0;"
@@ -203,6 +226,15 @@
                             <span class="slider"></span>
                         </span>
                         Skjul header
+                    </label>
+
+                    <label class="switch-label"
+                        title="På: fag med periodeplan vises for hele perioden. Av: bare den valgte uka.">
+                        <span class="switch">
+                            <input type="checkbox" id="toggle-hele-perioden" checked>
+                            <span class="slider"></span>
+                        </span>
+                        Vis perioder
                     </label>
 
                     <div style="flex: 1 1 auto;"></div>
@@ -350,7 +382,7 @@
                             <span class="neon-white">Ukeplan</span><span class="neon-yellow">Lager</span>
                         </div>
                         <span id="app-version-badge"
-                            style="font-size: 13px; color: #94a3b8; background: rgba(255,255,255,0.1); padding: 3px 8px; border-radius: 12px;">v2.8.1</span>
+                            style="font-size: 13px; color: #94a3b8; background: rgba(255,255,255,0.1); padding: 3px 8px; border-radius: 12px;">v2.9.0</span>
                     </div>
                     <p style="line-height: 1.6; color: #cbd5e1; font-size: 14px;">
                         Formålet med UkeplanLager er å gjøre det enklere for lærere å skrive ukeplaner, organisere
@@ -522,10 +554,27 @@
             <h3 id="modal-periode-uker-tittel" style="color: white; margin-bottom: 6px;">
                 <i class="fas fa-layer-group" style="color:#818cf8;"></i> Periodeplan
             </h3>
-            <p style="color: #94a3b8; font-size: 12px; margin-bottom: 14px;">
+            <p id="periode-uker-beskrivelse" style="color: #94a3b8; font-size: 12px; margin-bottom: 14px;">
                 Velg hvilke uker planen skal gjelde for. Det du skriver i editoren legges ut på alle
                 ukene, og endringer i én av ukene oppdaterer resten.
             </p>
+            <div id="periode-modus-valg" style="display: none; flex-direction: column; gap: 8px; margin-bottom: 14px;">
+                <label class="periode-modus-rad">
+                    <input type="radio" name="periode-modus" value="egne" checked>
+                    <span>
+                        <strong>Egne bokser for hver uke</strong>
+                        <small>Én boks per uke, som en vanlig uke, under hverandre. Du skriver ulikt innhold i hver.</small>
+                    </span>
+                </label>
+                <label class="periode-modus-rad">
+                    <input type="radio" name="periode-modus" value="delt">
+                    <span>
+                        <strong>Én felles boks</strong>
+                        <small>Det du skriver gjelder alle ukene, og endringer i én uke oppdaterer resten.</small>
+                    </span>
+                </label>
+            </div>
+            <p id="periode-modus-hint" style="display: none; color: #fbbf24; font-size: 12px; margin: -6px 0 12px;"></p>
             <div style="display: flex; gap: 16px; align-items: flex-end; margin-bottom: 6px;">
                 <div>
                     <label style="font-size: 11px; color:#cbd5e1; display:block; margin-bottom:4px;">Fra uke</label>

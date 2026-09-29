@@ -1,6 +1,57 @@
 {
   "versions": [
     {
+      "version": "2.9.0",
+      "date": "2026-09-29",
+      "entries": [
+        {
+          "type": "Nyhet",
+          "title": "Periodeplan med egne bokser per uke",
+          "description": "Når du trykker «Periodeplan» kan du nå velge «Egne bokser for hver uke»: hver uke i intervallet får sin egen Tema-, Aktivitet- og Arbeidskrav-boks under hverandre, så du ser hele perioden på én gang uten å bytte uke. Alt lagres automatisk, og intervallet huskes per fag."
+        },
+        {
+          "type": "Nyhet",
+          "title": "Bytt fritt mellom egne bokser og felles boks",
+          "description": "Fra en felles boks kan du velge «Vis alle uker under hverandre», og fra egne bokser kan du velge «Én felles boks». Du får bekrefte før innhold i andre uker overskrives."
+        },
+        {
+          "type": "Nyhet",
+          "title": "Hele perioden samlet i Visning og «Kopier bilde»",
+          "description": "Velg en uke i Visning, og har faget en periodeplan vises hele perioden under hverandre og kopieres som ett samlet bilde. Fagnavnet står bare på første uke, og «Skjul header» fjerner det helt. Bryteren «Vis perioder» skrur dette av og på, og det gjelder også med «Vis alle»."
+        },
+        {
+          "type": "Forbedring",
+          "title": "Periodeplaner i PDF og utskrift",
+          "description": "Ukene i en periode henger sammen uten mellomrom i PDF-en, og tittelen viser hele intervallet (for eksempel «Uke 41–44»). Utskrift fra Eksport sorterer nå stigende og skriver en felles boks ut én gang med intervallet."
+        },
+        {
+          "type": "Forbedring",
+          "title": "Intervallet vises i uke-kolonnen",
+          "description": "En felles periodeboks viser nå intervallet (for eksempel «41–44») i Uke-kolonnen i stedet for «neste uke»."
+        },
+        {
+          "type": "Forbedring",
+          "title": "Enklere ukevalg i Visning",
+          "description": "De innebygde opp/ned-knappene i ukefeltet er erstattet med piler til venstre og høyre, som i Planlegger."
+        },
+        {
+          "type": "Forbedring",
+          "title": "Raskere og lettere bildegenerering",
+          "description": "Kopierte bilder er mindre, og PDF-eksporten tegner tittel og kort i én omgang, så generering går merkbart raskere."
+        },
+        {
+          "type": "Feilretting",
+          "title": "Periodeplan og fag glemmes ikke lenger",
+          "description": "Periodeplanens uker og sist brukte fag ble noen ganger borte når appen ble lukket rett etter et valg. De lagres nå i databasen, og appen åpner på faget du sist brukte."
+        },
+        {
+          "type": "Feilretting",
+          "title": "«Legg til fag» kolliderer ikke med vindusknappene",
+          "description": "Knappen under «Mine fag» havnet under minimer/maksimer/lukk øverst til høyre. Sidehodet har nå plass til dem."
+        }
+      ]
+    },
+    {
       "version": "2.8.1",
       "date": "2026-09-10",
       "entries": [

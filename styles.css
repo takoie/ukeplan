@@ -437,6 +437,12 @@ select:focus {
     text-shadow: 0 0 20px rgba(99, 102, 241, 0.5);
 }
 
+/* Felles boks for flere uker: intervallet («41–44») i stedet for ett ukenummer. */
+#uke-display.uke-intervall {
+    font-size: 26px;
+    white-space: nowrap;
+}
+
 #uke-label {
     color: #94a3b8;
     font-size: 9px;
@@ -601,6 +607,20 @@ select:focus {
 #preview-container,
 .fag-card-block {
     max-width: var(--ukeplan-kortbredde);
+}
+
+/* Flere uker under hverandre: samme utseende som enkeltkort (ingen ramme rundt), og ukene ligger
+   helt inntil hverandre uten mellomrom (header-stripen skiller dem). Hvit bakgrunn legges på først
+   når bildet kopieres (se kopierFagBilde). */
+.preview-stabel {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+}
+
+/* Kortene ligger tett i bildet: ingen skygge som gir ekstra hvitt under hvert kort. */
+.preview-stabel .preview-card {
+    box-shadow: none !important;
 }
 
 .preview-header {
@@ -1092,7 +1112,7 @@ select:focus {
         background: white !important;
         color: black !important;
         border: 1px solid #ccc;
-        box-shadow: none;
+        box-shadow: none !important;
         break-inside: avoid;
         margin-bottom: 14px;
         border-radius: 0;
@@ -1522,6 +1542,21 @@ select:focus {
     flex-shrink: 0;
 }
 
+/* Ukefeltet i Visning: sentrert tall uten innebygde pil-knapper (bruker pilene ved siden av). */
+.preview-uke-felt {
+    text-align: center;
+    padding-left: 4px;
+    padding-right: 4px;
+    -moz-appearance: textfield;
+    appearance: textfield;
+}
+
+.preview-uke-felt::-webkit-inner-spin-button,
+.preview-uke-felt::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
 /* --- TOAST-VARSLING --- */
 .toast-container {
     position: fixed;
@@ -1595,6 +1630,9 @@ select:focus {
     gap: 16px 20px;
     flex-wrap: wrap;
     margin: 6px 0 26px;
+    /* Plass til de flytende vindusknappene (#floating-window-controls) øverst til høyre, så
+       høyrejusterte handlingsknapper i headeren ikke havner under dem. */
+    padding-right: 108px;
 }
 
 .page-title {
@@ -1821,6 +1859,58 @@ select:focus {
 
 .periode-banner .btn {
     flex-shrink: 0;
+}
+
+.periode-banner #stabel-banner-tekst {
+    flex: 1 1 auto;
+}
+
+/* Valg mellom egne bokser per uke og én felles boks i periodeplan-dialogen. */
+.periode-modus-rad {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: rgba(30, 41, 59, 0.5);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #e2e8f0;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.periode-modus-rad:has(input:checked) {
+    border-color: rgba(99, 102, 241, 0.6);
+    background: rgba(99, 102, 241, 0.14);
+}
+
+.periode-modus-rad input {
+    width: 16px;
+    height: 16px;
+    margin: 2px 0 0;
+    padding: 0;
+    flex-shrink: 0;
+    accent-color: #6366f1;
+}
+
+.periode-modus-rad small {
+    display: block;
+    margin-top: 2px;
+    color: #94a3b8;
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+/* Ukerad i «egne bokser»-modus: som editor-grid, med luft mellom ukene og
+   samme høyde på temafeltet som en vanlig uke. */
+.stabel-rad {
+    margin-bottom: 28px;
+}
+
+.stabel-tema {
+    height: 140px;
+    resize: none;
+    line-height: 1.5;
 }
 
 .periode-kollisjon-rad {

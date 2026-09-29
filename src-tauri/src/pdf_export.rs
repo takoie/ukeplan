@@ -10,6 +10,7 @@ const PAGE_W: f32 = 210.0 * MM_TO_PT;
 const PAGE_H: f32 = 297.0 * MM_TO_PT;
 const MARGIN: f32 = 10.0 * MM_TO_PT;
 const KORT_MELLOMROM: f32 = 6.0 * MM_TO_PT;
+const TETT_OVERLAPP: f32 = 0.3;
 const TITTEL_MELLOMROM: f32 = 5.0 * MM_TO_PT;
 const FOOTER_MELLOMROM: f32 = 2.0 * MM_TO_PT;
 const FOOTER_DPI: f32 = 300.0;
@@ -25,12 +26,15 @@ pub struct PdfBilde {
 #[derive(Deserialize)]
 pub struct PdfSide {
     key: String,
+    /// Kortet hører sammen med kortet over (uker i samme periode): plasseres helt inntil, uten mellomrom.
+    tett: Option<bool>,
 }
 
 #[tauri::command]
 pub fn lagre_forhandsvisning_som_pdf(
     app: AppHandle,
     uke: i32,
+    uke_tekst: Option<String>,
     sider: Vec<PdfSide>,
     bilder: Vec<PdfBilde>,
     tittel_key: Option<String>,
@@ -40,11 +44,16 @@ pub fn lagre_forhandsvisning_som_pdf(
         return Err("Ingen fag valgt".to_string());
     }
 
+    // Ved flere uker («41–44») brukes intervallet i filnavnet, ellers bare ukenummeret.
+    let uke_i_filnavn = match uke_tekst.as_deref() {
+        Some(t) if !t.trim().is_empty() => t.replace('–', "-"),
+        _ => uke.to_string(),
+    };
     let sti = app
         .dialog()
         .file()
         .set_title("Lagre som PDF")
-        .set_file_name(&format!("Ukeplan - Uke{}.pdf", uke))
+        .set_file_name(&format!("Ukeplan - Uke{}.pdf", uke_i_filnavn))
         .add_filter("PDF", &["pdf"])
         .blocking_save_file();
 
@@ -152,6 +161,9 @@ pub fn lagre_forhandsvisning_som_pdf(
         cursor_y = draw_h + TITTEL_MELLOMROM;
     }
 
+    // Sant når siste element på siden er et kort med KORT_MELLOMROM lagt til under seg.
+    let mut sist_var_kort = false;
+
     for s in &sider {
         let Some(raw) = bilde_data.get(&s.key) else {
             continue;
@@ -169,16 +181,26 @@ pub fn lagre_forhandsvisning_som_pdf(
             max_w = draw_h / img_ratio;
         }
 
+        // Uker i samme periode ligger helt inntil forrige kort (med en hårfin overlapp så det
+        // ikke blir en synlig strek mellom bildene), slik at de leses som ett samlet ark.
+        let tett = s.tett.unwrap_or(false) && sist_var_kort;
+        let mut start_y = if tett {
+            cursor_y - KORT_MELLOMROM - TETT_OVERLAPP
+        } else {
+            cursor_y
+        };
+
         // Hvis kortet ikke får plass i resten av gjeldende side, start ny side
         // i stedet for å risikere at kortet blir delt opp.
-        if cursor_y > 0.0 && cursor_y + draw_h > content_h {
+        if cursor_y > 0.0 && start_y + draw_h > content_h {
             pages.push(finalize_page(&mut doc, std::mem::take(&mut page_ops)));
-            cursor_y = 0.0;
+            start_y = 0.0;
         }
 
-        let (op, draw_h) = make_op(&mut doc, raw, max_w, cursor_y);
+        let (op, draw_h) = make_op(&mut doc, raw, max_w, start_y);
         page_ops.push(op);
-        cursor_y += draw_h + KORT_MELLOMROM;
+        cursor_y = start_y + draw_h + KORT_MELLOMROM;
+        sist_var_kort = true;
     }
 
     if !page_ops.is_empty() {
