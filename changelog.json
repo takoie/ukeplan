@@ -1,6 +1,37 @@
 {
   "versions": [
     {
+      "version": "2.10.0",
+      "date": "2026-09-30",
+      "entries": [
+        {
+          "type": "Nyhet",
+          "title": "Lenker i ukeplanen",
+          "description": "Marker tekst i Aktivitet eller Arbeidskrav og trykk på lenkeknappen (eller Ctrl+K) for å gjøre den til en lenke. Skriv gjerne bare «khanacademy.org», så legges https:// til automatisk. På kortet blir lenketeksten understreket og nummerert, for eksempel [1]."
+        },
+        {
+          "type": "Nyhet",
+          "title": "Lenkene følger med «Kopier bilde»",
+          "description": "Har planen lenker, legges en klikkbar lenkeliste («Lenker – Uke 40») på utklippstavlen sammen med bildet. Bildet kopieres som før, og listen kommer med der mottakeren støtter det."
+        },
+        {
+          "type": "Nyhet",
+          "title": "Klikkbare lenker i PDF",
+          "description": "Lenker i planene er klikkbare i PDF-eksporten, og lenketeksten står uten nummer."
+        },
+        {
+          "type": "Feilretting",
+          "title": "Skarpere bilder i PDF",
+          "description": "PDF-ene var kornete fordi bildene av kortene ble skalert ned til ca. 140–200 dpi ved lagring. Bildene lagres nå uten nedskalering og holder full oppløsning. PDF-filene blir noe større."
+        },
+        {
+          "type": "Feilretting",
+          "title": "Tydeligere lukkeknapp i «Hva er nytt»",
+          "description": "Knappen som lukker «Hva er nytt»-vinduet het «Fikk det» og heter nå «Lukk»."
+        }
+      ]
+    },
+    {
       "version": "2.9.0",
       "date": "2026-09-29",
       "entries": [
