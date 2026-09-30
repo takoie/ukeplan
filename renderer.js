@@ -239,10 +239,42 @@ function fixLogoPath() {
     }
 }
 
-const toolbarOptions = [['bold', 'italic', 'underline', 'strike'], [{ 'list': 'ordered' }, { 'list': 'bullet' }], [{ 'color': [] }, { 'background': [] }], ['clean']];
+// Quill godtar «khanacademy.org» som relativ lenke (den får appens protokoll). Legg derfor til https://
+// (eller mailto: for e-postadresser) før Quill sjekker og lagrer adressen.
+const QuillLenke = Quill.import('formats/link');
+const quillLenkeSanitize = QuillLenke.sanitize;
+QuillLenke.sanitize = function (url) { return quillLenkeSanitize.call(this, normaliserLenkeUrl(url)); };
+
+const toolbarOptions = [['bold', 'italic', 'underline', 'strike'], [{ 'list': 'ordered' }, { 'list': 'bullet' }], [{ 'color': [] }, { 'background': [] }], ['link'], ['clean']];
 const quillOptions = { theme: 'snow', modules: { toolbar: toolbarOptions }, spellcheck: false };
+
+// Eksempeladresse i lenkeboksen, og klikk på adressen i lenkeboksen åpner nettleseren (ikke appvinduet).
+function klargjorLenkeEditor(quill) {
+    const tooltip = quill.theme && quill.theme.tooltip;
+    if (!tooltip) return;
+    tooltip.textbox.setAttribute('data-link', 'https://eksempel.no');
+    // Quill gjør ingenting når lenkeknappen trykkes uten markert tekst – si fra i stedet.
+    const toolbar = quill.getModule('toolbar');
+    const standardHandler = toolbar.handlers.link;
+    toolbar.addHandler('link', function (verdi) {
+        const utvalg = quill.getSelection();
+        if (verdi && (!utvalg || utvalg.length === 0)) return showToast('Marker teksten du vil gjøre om til lenke');
+        standardHandler.call(this, verdi);
+        // Quill fyller boksen med den markerte teksten, som ser ut som at man skriver over den. Tøm den, men behold
+        // «mailto:»-forslaget når den markerte teksten er en e-postadresse.
+        if (verdi && !tooltip.textbox.value.startsWith('mailto:')) tooltip.textbox.value = '';
+    });
+    tooltip.root.querySelector('a.ql-preview')?.addEventListener('click', (e) => {
+        const shell = window.__TAURI__ && window.__TAURI__.shell;
+        if (!shell || !shell.open) return;
+        e.preventDefault();
+        shell.open(e.currentTarget.getAttribute('href')).catch(() => { });
+    });
+}
+
 const quillAkt = new Quill('#editor-aktivitet', quillOptions);
 const quillKrav = new Quill('#editor-krav', quillOptions);
+klargjorLenkeEditor(quillAkt); klargjorLenkeEditor(quillKrav);
 quillAkt.root.setAttribute('spellcheck', 'false'); quillKrav.root.setAttribute('spellcheck', 'false');
 
 function setupEmojiPicker(quill) {
@@ -385,7 +417,8 @@ const SPRAK_CONFIG = {
             weekPrefix: "UKE",
             topic: "TEMA",
             activities: "AKTIVITETER",
-            homework: "ARBEIDSKRAV"
+            homework: "ARBEIDSKRAV",
+            links: "LENKER"
         }
     },
     "Nynorsk": {
@@ -419,7 +452,8 @@ const SPRAK_CONFIG = {
             weekPrefix: "VEKE",
             topic: "TEMA",
             activities: "AKTIVITETAR",
-            homework: "ARBEIDSKRAV"
+            homework: "ARBEIDSKRAV",
+            links: "LENKJER"
         }
     },
     "Engelsk": {
@@ -453,7 +487,8 @@ const SPRAK_CONFIG = {
             weekPrefix: "WEEK",
             topic: "TOPIC",
             activities: "ACTIVITIES",
-            homework: "HOMEWORK"
+            homework: "HOMEWORK",
+            links: "LINKS"
         }
     },
     "Spansk": {
@@ -487,7 +522,8 @@ const SPRAK_CONFIG = {
             weekPrefix: "SEMANA",
             topic: "TEMA",
             activities: "ACTIVIDADES",
-            homework: "TAREAS"
+            homework: "TAREAS",
+            links: "ENLACES"
         }
     },
     "Tysk": {
@@ -521,7 +557,8 @@ const SPRAK_CONFIG = {
             weekPrefix: "WOCHE",
             topic: "THEMA",
             activities: "AKTIVITÄTEN",
-            homework: "HAUSAUFGABEN"
+            homework: "HAUSAUFGABEN",
+            links: "LINKS"
         }
     }
 };
@@ -1063,7 +1100,7 @@ window.genererPDF = async function () {
                 wrapper.style.pageBreakInside = 'avoid';
                 wrapper.style.marginBottom = '14px';
                 // Fagnavnet står i tittelen og på første kort, ikke gjentatt på hver uke.
-                wrapper.innerHTML = buildCardHtml(p, false, null, { visFag: i === 0 });
+                wrapper.innerHTML = buildCardHtml(p, false, null, { visFag: i === 0, lenkeNr: false });
                 printArea.appendChild(wrapper);
             });
         }
@@ -1325,12 +1362,110 @@ document.getElementById('preview-fag-select')?.addEventListener('change', () => 
     renderPreview('preview-container');
 });
 
+/* ---------- Lenker i planer ----------
+   Lenker ligger som <a href> i Quill-feltene (aktivitet og arbeidskrav). Et bilde kan ikke klikkes, så på kortet
+   blir lenketeksten understreket med [n] bak. «Kopier bilde» legger samtidig en klikkbar lenkeliste på
+   utklippstavlen, og PDF-eksporten legger klikkbare områder over lenketeksten. */
+const LENKE_PROTOKOLLER = ['http:', 'https:', 'mailto:', 'tel:'];
+
+function escHtml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// «khanacademy.org» → «https://khanacademy.org», «navn@skole.no» → «mailto:navn@skole.no».
+function normaliserLenkeUrl(url) {
+    const u = String(url || '').trim();
+    if (!u || /^[a-z][a-z0-9+.-]*:/i.test(u)) return u;
+    if (/^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(u)) return 'mailto:' + u;
+    return 'https://' + u.replace(/^\/\//, '');
+}
+
+// Ett register per bilde: samme adresse får samme nummer, og nummereringen går på tvers av ukene i en stabel.
+function opprettLenkeRegister() { return { liste: [], nrPerUrl: new Map() }; }
+
+// Bytter <a> i et Quill-felt med understreket tekst (+ [n] når visNr) og registrerer lenken. Teksten beholder
+// adresse og nummer som data-attributter, så kopiering og PDF-eksport kan finne dem igjen i DOM-en.
+// Felt uten lenker returneres uendret.
+function merkLenker(html, reg, visNr = true) {
+    if (!html || !/<a[\s>]/i.test(html)) return html;
+    const dok = new DOMParser().parseFromString(html, 'text/html');
+    dok.querySelectorAll('a').forEach(a => {
+        const url = (a.getAttribute('href') || '').trim();
+        let gyldig = false;
+        try { gyldig = LENKE_PROTOKOLLER.includes(new URL(url).protocol); } catch (e) { /* relativ eller ugyldig adresse */ }
+        const tekst = dok.createElement('span');
+        tekst.className = 'preview-lenke';
+        while (a.firstChild) tekst.appendChild(a.firstChild);
+        if (!gyldig) { a.replaceWith(tekst); return; }
+        let nr = reg.nrPerUrl.get(url);
+        if (!nr) { nr = reg.liste.length + 1; reg.nrPerUrl.set(url, nr); reg.liste.push({ nr, url }); }
+        tekst.dataset.url = url;
+        tekst.dataset.nr = nr;
+        if (!visNr) { a.replaceWith(tekst); return; }
+        const nrEl = dok.createElement('sup');
+        nrEl.className = 'preview-lenke-nr';
+        nrEl.textContent = `[${nr}]`;
+        a.replaceWith(tekst, nrEl);
+    });
+    return dok.body.innerHTML;
+}
+
+function sprakConfigForFag(fagnavn) {
+    const fagObj = currentFagData.find(f => f.navn === fagnavn);
+    return SPRAK_CONFIG[fagObj ? fagObj.sprak || "Bokmål" : "Bokmål"] || SPRAK_CONFIG["Bokmål"];
+}
+
+// Lenkene som står i kortet/stabelen, sortert etter nummer: [{ nr, url, tittel }].
+function lenkerFraKort(el) {
+    const funnet = new Map();
+    el.querySelectorAll('.preview-lenke[data-url]').forEach(s => {
+        const nr = Number(s.dataset.nr);
+        if (!funnet.has(nr)) funnet.set(nr, { nr, url: s.dataset.url, tittel: s.textContent.replace(/\s+/g, ' ').trim() || s.dataset.url });
+    });
+    return Array.from(funnet.values()).sort((a, b) => a.nr - b.nr);
+}
+
+// Ukenummeret til kortet/stabelen («40», eller «41–44» for en stabel eller periode), fra data-uke på kortene.
+function ukeTekstFraKort(el) {
+    const kort = el.matches('.preview-card') ? [el] : Array.from(el.querySelectorAll('.preview-card'));
+    const uker = kort.flatMap(k => (k.dataset.uke || '').match(/\d+/g) || []).map(Number);
+    if (uker.length === 0) return '';
+    const fra = Math.min(...uker), til = Math.max(...uker);
+    return fra === til ? `${fra}` : `${fra}–${til}`;
+}
+
+// Lenkene som tekst til utklippstavlen: klikkbar liste (html) og ren tekst som reserve. Bildet tas med i html-en,
+// for mottakere som velger html-formatet framfor bildeformatet.
+function lenkeUtklipp(lenker, el, fagnavn, bildeDataUrl) {
+    const store = ord => `${ord.charAt(0)}${ord.slice(1).toLowerCase()}`;
+    const cfg = sprakConfigForFag(fagnavn);
+    const overskrift = `${store(cfg.previewHeaders.links)} – ${store(cfg.previewHeaders.weekPrefix)} ${ukeTekstFraKort(el)}`;
+    const liste = lenker.map(l => `<li><a href="${escHtml(l.url)}">${escHtml(l.tittel)}</a></li>`).join('');
+    const html = `<p><img src="${bildeDataUrl}"></p><p><strong>${escHtml(overskrift)}</strong></p><ol>${liste}</ol>`;
+    const tekst = `${overskrift}\n${lenker.map(l => `${l.nr}. ${l.tittel} – ${l.url}`).join('\n')}`;
+    return { html, tekst };
+}
+
+function blobTilDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+        const leser = new FileReader();
+        leser.onload = () => resolve(leser.result);
+        leser.onerror = () => reject(leser.error);
+        leser.readAsDataURL(blob);
+    });
+}
+
 // opts.visFag = false utelater fagnavnet i headeren (uke-teksten beholdes). Brukes i stabler
 // med flere uker, der faget bare trenger å stå på første kort.
+// opts.lenkeReg: felles lenkenummerering for en stabel. opts.lenkeNr = false skjuler [n] (PDF og utskrift).
 function buildCardHtml(d, hideHeader = false, cardId = null, opts = {}) {
     const fagObj = currentFagData.find(f => f.navn === d.fag);
     const sprak = fagObj ? fagObj.sprak || "Bokmål" : "Bokmål";
     const cfg = SPRAK_CONFIG[sprak] || SPRAK_CONFIG["Bokmål"];
+    const lenkeReg = opts.lenkeReg || opprettLenkeRegister();
+    const visLenkeNr = opts.lenkeNr !== false;
+    const aktivitetHtml = merkLenker(d.aktivitet, lenkeReg, visLenkeNr);
+    const arbeidskravHtml = merkLenker(d.arbeidskrav, lenkeReg, visLenkeNr);
 
     const ukeTekst = (d._periode && d._periode.startUke !== d._periode.sluttUke)
         ? `${d._periode.startUke}–${d._periode.sluttUke}`
@@ -1339,7 +1474,7 @@ function buildCardHtml(d, hideHeader = false, cardId = null, opts = {}) {
     const skygge = opts.utenSkygge ? 'none' : '0 10px 15px -3px rgba(0, 0, 0, 0.1)';
     const headerHtml = hideHeader ? '' : `<div class="preview-header"><span>${fagTekst}</span><span>${cfg.previewHeaders.weekPrefix} ${ukeTekst}</span></div>`;
     const idAttr = cardId ? `id="${cardId}"` : '';
-    return `<div ${idAttr} class="preview-card" style="margin-bottom: 0; background:#ffffff; box-shadow: ${skygge}; border-radius:0; overflow:hidden;">${headerHtml}<div class="preview-grid"><div class="preview-section" style="border-left: 5px solid #faa61a;"><span class="preview-h" style="color: #faa61a;">${cfg.previewHeaders.topic}</span><div style="white-space: pre-wrap;">${d.tema || '-'}</div></div><div class="preview-section" style="border-left: 5px solid #3ba55c;"><span class="preview-h" style="color: #3ba55c;">${cfg.previewHeaders.activities}</span><div style="white-space: pre-wrap;">${d.aktivitet || '-'}</div></div><div class="preview-section" style="border-left: 5px solid #e67e22;"><span class="preview-h" style="color: #e67e22;">${cfg.previewHeaders.homework}</span><div style="white-space: pre-wrap;">${d.arbeidskrav || '-'}</div></div></div></div>`;
+    return `<div ${idAttr} class="preview-card" data-uke="${ukeTekst}" style="margin-bottom: 0; background:#ffffff; box-shadow: ${skygge}; border-radius:0; overflow:hidden;">${headerHtml}<div class="preview-grid"><div class="preview-section" style="border-left: 5px solid #faa61a;"><span class="preview-h" style="color: #faa61a;">${cfg.previewHeaders.topic}</span><div style="white-space: pre-wrap;">${d.tema || '-'}</div></div><div class="preview-section" style="border-left: 5px solid #3ba55c;"><span class="preview-h" style="color: #3ba55c;">${cfg.previewHeaders.activities}</span><div style="white-space: pre-wrap;">${aktivitetHtml || '-'}</div></div><div class="preview-section" style="border-left: 5px solid #e67e22;"><span class="preview-h" style="color: #e67e22;">${cfg.previewHeaders.homework}</span><div style="white-space: pre-wrap;">${arbeidskravHtml || '-'}</div></div></div></div>`;
 }
 
 // «Hele perioden»-bryteren i Visning (på som standard).
@@ -1400,7 +1535,9 @@ async function hentVisningsBokser(fag, aar, uke) {
 // Kortene i en stabel: uke-header på hvert kort, men fagnavnet bare på første. «Skjul header»
 // fjerner fagnavnet helt (uke-headerne beholdes, ellers ser man ikke hvilken uke et kort gjelder).
 function stabelKortHtml(bokser, hideHeader) {
-    return bokser.map((b, i) => buildCardHtml(b, false, null, { visFag: i === 0 && !hideHeader })).join('');
+    // Lenkene nummereres gjennom hele stabelen, så tallene passer til lenkelista som kopieres sammen med bildet.
+    const lenkeReg = opprettLenkeRegister();
+    return bokser.map((b, i) => buildCardHtml(b, false, null, { visFag: i === 0 && !hideHeader, lenkeReg })).join('');
 }
 
 // Flere uker under hverandre i én beholder, slik at «Kopier bilde» gir ett samlet bilde.
@@ -1542,10 +1679,18 @@ window.kopierFagBilde = function (cardId, fagnavn) {
     // Stabler får hvit bakgrunn i bildet (mellomrommet mellom ukene), ellers blir det gjennomsiktig.
     const bakgrunn = target.classList.contains('preview-stabel') ? '#ffffff' : null;
     html2canvas(target, { scale, backgroundColor: bakgrunn, logging: false, useCORS: true }).then(c => {
-        c.toBlob(b => {
+        c.toBlob(async b => {
             try {
-                navigator.clipboard.write([new ClipboardItem({ 'image/png': b })]).then(() => {
-                    showToast(`Bilde for ${fagnavn} kopiert`);
+                // Har planen lenker, følger de med som tekst (klikkbar liste) i samme utklipp som bildet.
+                const typer = { 'image/png': b };
+                const lenker = lenkerFraKort(target);
+                if (lenker.length > 0) {
+                    const { html, tekst } = lenkeUtklipp(lenker, target, fagnavn, await blobTilDataUrl(b));
+                    typer['text/html'] = new Blob([html], { type: 'text/html' });
+                    typer['text/plain'] = new Blob([tekst], { type: 'text/plain' });
+                }
+                navigator.clipboard.write([new ClipboardItem(typer)]).then(() => {
+                    showToast(lenker.length > 0 ? `Bilde og lenker for ${fagnavn} kopiert` : `Bilde for ${fagnavn} kopiert`);
                 }).catch(() => {
                     showToast('Feil ved kopiering til utklippstavle', true);
                 });
@@ -1658,7 +1803,26 @@ async function capturePdfHtmlBilde(innerHtml, widthPx, bg, bilderUt) {
 const PDF_BLOKKER_PER_KJORING = 6;
 const PDF_BILDESKALA = 2;   // ~300 dpi når kortbredden (1137 px) fyller A4-bredden i PDF-en
 
-async function capturePdfBlokkgruppe(blokkHtml, widthPx, bg, bilderUt) {
+// Lenketeksten i en blokk som klikkbare områder, som andeler (0–1) av blokkens bredde og høyde. En lenke som
+// brytes over flere linjer gir ett område per linje.
+function lenkeOmraader(blokk) {
+    const r = blokk.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return [];
+    const omraader = [];
+    blokk.querySelectorAll('.preview-lenke[data-url]').forEach(s => {
+        for (const rc of s.getClientRects()) {
+            if (rc.width <= 0 || rc.height <= 0) continue;
+            omraader.push({
+                x: (rc.left - r.left) / r.width, y: (rc.top - r.top) / r.height,
+                b: rc.width / r.width, h: rc.height / r.height, url: s.dataset.url,
+            });
+        }
+    });
+    return omraader;
+}
+
+// lenkerUt (valgfri): fylles med { bildenøkkel: [områder] } for blokkene som har lenker.
+async function capturePdfBlokkgruppe(blokkHtml, widthPx, bg, bilderUt, lenkerUt) {
     const wrapper = document.createElement('div');
     wrapper.style.position = 'fixed';
     wrapper.style.left = '-99999px';
@@ -1687,6 +1851,10 @@ async function capturePdfBlokkgruppe(blokkHtml, widthPx, bg, bilderUt) {
             const key = `bilde_${pdfBildeTeller++}`;
             bilderUt.push({ key, dataB64: match[1] });
             nokler.push(key);
+            if (lenkerUt) {
+                const omraader = lenkeOmraader(blokk);
+                if (omraader.length > 0) lenkerUt[key] = omraader;
+            }
         }
         return nokler;
     } finally {
@@ -1694,10 +1862,10 @@ async function capturePdfBlokkgruppe(blokkHtml, widthPx, bg, bilderUt) {
     }
 }
 
-async function capturePdfBlokker(blokkHtml, widthPx, bg, bilderUt) {
+async function capturePdfBlokker(blokkHtml, widthPx, bg, bilderUt, lenkerUt) {
     const nokler = [];
     for (let i = 0; i < blokkHtml.length; i += PDF_BLOKKER_PER_KJORING) {
-        nokler.push(...await capturePdfBlokkgruppe(blokkHtml.slice(i, i + PDF_BLOKKER_PER_KJORING), widthPx, bg, bilderUt));
+        nokler.push(...await capturePdfBlokkgruppe(blokkHtml.slice(i, i + PDF_BLOKKER_PER_KJORING), widthPx, bg, bilderUt, lenkerUt));
     }
     return nokler;
 }
@@ -1705,12 +1873,12 @@ async function capturePdfBlokker(blokkHtml, widthPx, bg, bilderUt) {
 function fagKortSideHtml(plan, hideHeader) {
     if (plan._stabel) {
         // Stabel med flere uker: fagnavnet bare på første kort, og ingen fagnavn med «Skjul header».
-        return `<div>${buildCardHtml(plan, false, null, { visFag: plan._forste && !hideHeader, utenSkygge: true })}</div>`;
+        return `<div>${buildCardHtml(plan, false, null, { visFag: plan._forste && !hideHeader, utenSkygge: true, lenkeNr: false })}</div>`;
     }
     const fagLabelHtml = hideHeader
         ? `<div style="font-family:'Inter','Segoe UI',-apple-system,BlinkMacSystemFont,Roboto,Helvetica,Arial,sans-serif; font-weight:700; font-size:15px; color:#0f172a; margin-bottom:6px;">${plan.fag}</div>`
         : '';
-    return `<div>${fagLabelHtml}${buildCardHtml(plan, hideHeader)}</div>`;
+    return `<div>${fagLabelHtml}${buildCardHtml(plan, hideHeader, null, { lenkeNr: false })}</div>`;
 }
 
 function tittelHtml(uke) {
@@ -1771,14 +1939,16 @@ document.getElementById('pdf-export-start-btn')?.addEventListener('click', async
             : String(uke);
 
         // Tittel og alle kort tegnes samlet (få html2canvas-kjøringer), og klippes til ett bilde hver.
+        // Lenker i planene blir klikkbare områder over kortbildet.
         const bilder = [];
+        const lenkerPerBilde = {};
         const nokler = await capturePdfBlokker(
             [tittelHtml(ukeTekst), ...gyldigePlaner.map(p => fagKortSideHtml(p, hideHeader))],
-            UKEPLAN_KORTBREDDE, '#ffffff', bilder);
+            UKEPLAN_KORTBREDDE, '#ffffff', bilder, lenkerPerBilde);
         const tittelKey = nokler[0];
         // Uker i en stabel ligger inntil hverandre i PDF-en, som i visningen.
         const sider = gyldigePlaner
-            .map((p, i) => ({ key: nokler[i + 1], tett: !!p._stabel && !p._forste }))
+            .map((p, i) => ({ key: nokler[i + 1], tett: !!p._stabel && !p._forste, lenker: lenkerPerBilde[nokler[i + 1]] || [] }))
             .filter(s => s.key);
 
         if (sider.length === 0) {
@@ -2427,6 +2597,7 @@ function byggStabelRad(uke, aar, plan, fag, cfg) {
 
     const qA = new Quill(rad.querySelector('.stabel-akt'), quillOptions);
     const qK = new Quill(rad.querySelector('.stabel-krav'), quillOptions);
+    klargjorLenkeEditor(qA); klargjorLenkeEditor(qK);
     qA.root.setAttribute('spellcheck', 'false'); qK.root.setAttribute('spellcheck', 'false');
     setupEmojiPicker(qA); setupEmojiPicker(qK);
 

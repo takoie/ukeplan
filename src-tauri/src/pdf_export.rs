@@ -23,11 +23,29 @@ pub struct PdfBilde {
     data_b64: String,
 }
 
+/// Klikkbart område på et kort. Posisjon og størrelse er andeler (0–1) av bildets bredde og høyde,
+/// med `y` målt fra toppen av bildet.
+#[derive(Deserialize)]
+pub struct PdfLenke {
+    x: f32,
+    y: f32,
+    b: f32,
+    h: f32,
+    url: String,
+}
+
 #[derive(Deserialize)]
 pub struct PdfSide {
     key: String,
     /// Kortet hører sammen med kortet over (uker i samme periode): plasseres helt inntil, uten mellomrom.
     tett: Option<bool>,
+    /// Lenker på kortet, som legges som klikkbare områder over bildet.
+    lenker: Option<Vec<PdfLenke>>,
+}
+
+/// Bare vanlige nettadresser, e-post og telefon blir klikkbare i PDF-en.
+fn er_trygg_lenke(url: &str) -> bool {
+    ["http://", "https://", "mailto:", "tel:"].iter().any(|p| url.starts_with(p))
 }
 
 #[tauri::command]
@@ -199,6 +217,30 @@ pub fn lagre_forhandsvisning_som_pdf(
 
         let (op, draw_h) = make_op(&mut doc, raw, max_w, start_y);
         page_ops.push(op);
+
+        // Lenkene på kortet blir usynlige, klikkbare områder over bildet (PDF-koordinater: origo nede til venstre).
+        let bilde_x = MARGIN + (content_w - max_w) / 2.0;
+        let bilde_topp = PAGE_H - MARGIN - start_y;
+        for l in s.lenker.iter().flatten().filter(|l| er_trygg_lenke(&l.url)) {
+            let rect = Rect {
+                x: Pt(bilde_x + l.x * max_w),
+                y: Pt(bilde_topp - (l.y + l.h) * draw_h),
+                width: Pt(l.b * max_w),
+                height: Pt(l.h * draw_h),
+                mode: None,
+                winding_order: None,
+            };
+            page_ops.push(Op::LinkAnnotation {
+                link: LinkAnnotation::new(
+                    rect,
+                    Actions::Uri(l.url.clone()),
+                    Some(BorderArray::Solid([0.0, 0.0, 0.0])),
+                    Some(ColorArray::Transparent),
+                    Some(HighlightingMode::None),
+                ),
+            });
+        }
+
         cursor_y = start_y + draw_h + KORT_MELLOMROM;
         sist_var_kort = true;
     }
@@ -211,10 +253,19 @@ pub fn lagre_forhandsvisning_som_pdf(
         return Err("Ingen bilder å lagre".to_string());
     }
 
+    // printpdf skalerer som standard ned alle bilder over 2 MB rå pikseldata (nærmeste nabo), og nesten alle
+    // kort er større enn det. Det ga kornet tekst på ~140–200 dpi i stedet for ~300 dpi. Bildene lagres
+    // derfor uendret og uten tap (Flate).
+    let lagring = PdfSaveOptions {
+        image_optimization: Some(ImageOptimizationOptions {
+            max_image_size: None,
+            format: Some(ImageCompression::Flate),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
     let mut warnings = Vec::new();
-    let bytes = doc
-        .with_pages(pages)
-        .save(&PdfSaveOptions::default(), &mut warnings);
+    let bytes = doc.with_pages(pages).save(&lagring, &mut warnings);
 
     std::fs::write(&path_str, &bytes).map_err(|e| e.to_string())?;
 

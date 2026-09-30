@@ -681,6 +681,61 @@ select:focus {
     height: auto;
 }
 
+/* Lenker på kortet: et bilde kan ikke klikkes, så lenketeksten er understreket og får [n] bak seg. */
+.preview-lenke,
+.preview-lenke-nr {
+    color: #1d4ed8;
+}
+
+.preview-lenke {
+    text-decoration: underline;
+}
+
+.preview-lenke-nr {
+    font-size: 0.75em;
+    font-weight: 700;
+    margin-left: 1px;
+}
+
+/* Lenker i editoren (mørk bakgrunn) og norsk tekst i Quills lenkeboks. */
+.ql-editor a {
+    color: #7ab7ff;
+}
+
+.ql-snow .ql-tooltip {
+    background-color: #1e293b;
+    color: #e2e8f0;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    border-radius: 8px;
+}
+
+.ql-snow .ql-tooltip a.ql-preview,
+.ql-snow .ql-tooltip a.ql-action,
+.ql-snow .ql-tooltip a.ql-remove {
+    color: #7ab7ff;
+}
+
+.ql-snow .ql-tooltip[data-mode=link]::before {
+    content: "Skriv inn lenke:";
+}
+
+.ql-snow .ql-tooltip::before {
+    content: "Gå til lenke:";
+}
+
+.ql-snow .ql-tooltip a.ql-action::after {
+    content: "Rediger";
+}
+
+.ql-snow .ql-tooltip.ql-editing a.ql-action::after {
+    content: "Lagre";
+}
+
+.ql-snow .ql-tooltip a.ql-remove::before {
+    content: "Fjern";
+}
+
 /* --- BUTTONS --- */
 .btn {
     padding: 8px 16px;
@@ -1132,8 +1187,7 @@ select:focus {
         font-size: 0.95em;
         margin-bottom: 6px;
         padding-bottom: 4px;
-    }
-}
+    }}
 
 .db-path-display {
     background: rgba(15, 23, 42, 0.5);
