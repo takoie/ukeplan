@@ -1,6 +1,102 @@
 {
   "versions": [
     {
+      "version": "3.0.0",
+      "date": "2026-12-21",
+      "entries": [
+        {
+          "type": "Nyhet",
+          "title": "Nytt utseende",
+          "description": "Menyen ligger øverst, fagene er faner, og alt du trenger for å skrive ukeplanen er samlet på ett ark. Ukeplanene dine er de samme som før."
+        },
+        {
+          "type": "Nyhet",
+          "title": "Lys og mørk utgave",
+          "description": "Velg lys, mørk eller «Følg Windows» under Innstillinger → Utseende. Der kan du også gjøre teksten større."
+        },
+        {
+          "type": "Nyhet",
+          "title": "Velg uke fra en liste",
+          "description": "Trykk på ukenummeret for å se alle ukene i skoleåret, eller skriv inn uken du vil til. «Til denne uken» tar deg tilbake."
+        },
+        {
+          "type": "Nyhet",
+          "title": "Kopier bilde rett fra Planlegger",
+          "description": "Du trenger ikke gå til Visning først. Limer du inn i Teams, får du samme bilde som derfra."
+        },
+        {
+          "type": "Nyhet",
+          "title": "Bruk en gammel plan på nytt",
+          "description": "Under «Sist uke?» og «Søk ukeplaner» kan du kopiere en tidligere plan rett inn i uken du jobber med."
+        },
+        {
+          "type": "Nyhet",
+          "title": "Skriv matematikk i ukeplanen",
+          "description": "Trykk på rottegnet i verktøylinjen, eller Ctrl+M. Skriv rett i feltet, bruk knappene eller lim inn LaTeX. Trykk på en formel for å endre den."
+        },
+        {
+          "type": "Nyhet",
+          "title": "Mange flere ikoner",
+          "description": "Ikonvelgeren har nå nesten 200 ikoner, og du kan søke i dem. De du brukte sist, ligger øverst."
+        },
+        {
+          "type": "Nyhet",
+          "title": "Velg hvor planene skal ligge",
+          "description": "Ved første oppstart kan du lagre ukeplanene i OneDrive, på PC-en eller åpne en database du har fra før."
+        },
+        {
+          "type": "Forbedring",
+          "title": "Innstillingene er samlet på én side",
+          "description": "Trykk på Innstillinger og bytt mellom fanene til venstre."
+        },
+        {
+          "type": "Forbedring",
+          "title": "Dialogene åpnes midt i vinduet",
+          "description": "Det gjelder også bekreftelser og vinduet der du velger hvor PDF-en skal lagres."
+        },
+        {
+          "type": "Forbedring",
+          "title": "Bildet blir alltid like bredt",
+          "description": "«Kopier bilde» gir samme bilde uansett om vinduet er lite eller maksimert."
+        },
+        {
+          "type": "Forbedring",
+          "title": "«Sist uke?» hopper over ferien",
+          "description": "Du får se den siste planen du faktisk skrev, også når ukene imellom er tomme."
+        },
+        {
+          "type": "Forbedring",
+          "title": "Mer plass på store skjermer",
+          "description": "Arket i Planlegger og Visning blir bredere og høyere når vinduet er stort."
+        },
+        {
+          "type": "Forbedring",
+          "title": "Ny topp i PDF-ene",
+          "description": "PDF-en starter med logo, ukenummer og datoer, i samme stil som resten av programmet."
+        },
+        {
+          "type": "Feilretting",
+          "title": "Riktig uke rundt nyttår",
+          "description": "Programmet kunne vise uke 54 i romjulen, og pilene hoppet over uke 53."
+        },
+        {
+          "type": "Feilretting",
+          "title": "Vanlig skrift etter «Mandag:»",
+          "description": "Når du trykker Enter etter en dag, blir teksten under ikke lenger fet."
+        },
+        {
+          "type": "Feilretting",
+          "title": "Planene blir ikke lenger «borte»",
+          "description": "Finner ikke programmet databasen, for eksempel fordi OneDrive ikke har startet, sier det fra og venter i stedet for å åpne en tom."
+        },
+        {
+          "type": "Feilretting",
+          "title": "Raske bytter mellom sider, fag og uker",
+          "description": "Byttet du raskt, kunne feil side eller feil uke vises, og det siste du skrev kunne gå tapt."
+        }
+      ]
+    },
+    {
       "version": "2.10.0",
       "date": "2026-09-30",
       "entries": [

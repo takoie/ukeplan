@@ -4,7 +4,13 @@ use serde::{Deserialize, Serialize};
 
 #[tauri::command]
 pub fn get_db_path() -> String {
-    db::get_active_db_path().to_string_lossy().to_string()
+    db::get_active_db_path().map(|p| p.to_string_lossy().to_string()).unwrap_or_default()
+}
+
+// async: å åpne en OneDrive-fil som må lastes ned først, kan ta tid og skal ikke fryse vinduet.
+#[tauri::command(async)]
+pub fn db_status() -> db::DbStatus {
+    db::status()
 }
 
 #[tauri::command]
@@ -13,18 +19,31 @@ pub fn set_db_path(path: String) -> Result<(), String> {
     if ny_sti.is_dir() {
         ny_sti = ny_sti.join("ukeplan.db");
     }
+    if let Some(mappe) = ny_sti.parent() {
+        std::fs::create_dir_all(mappe).map_err(|e| e.to_string())?;
+    }
     db::init_db(&ny_sti).map_err(|e| e.to_string())?;
     db::write_config(&ny_sti).map_err(|e| e.to_string())?;
     Ok(())
 }
 
-#[tauri::command]
-pub fn move_db(path: String) -> Result<(), String> {
+/// bare_ny: stopp hvis det allerede ligger en fil der, i stedet for å overskrive den.
+#[tauri::command(async)]
+pub fn move_db(path: String, bare_ny: Option<bool>) -> Result<(), String> {
     let mut ny_sti = std::path::PathBuf::from(&path);
     if ny_sti.is_dir() {
         ny_sti = ny_sti.join("ukeplan.db");
     }
-    let current_path = db::get_active_db_path();
+    let current_path = db::get_active_db_path().ok_or("Finner ikke databasen som er i bruk")?;
+    if current_path == ny_sti {
+        return Ok(());
+    }
+    if bare_ny == Some(true) && ny_sti.exists() {
+        return Err("Det ligger allerede en database der".into());
+    }
+    if let Some(mappe) = ny_sti.parent() {
+        std::fs::create_dir_all(mappe).map_err(|e| e.to_string())?;
+    }
     std::fs::copy(&current_path, &ny_sti).map_err(|e| format!("Kunne ikke flytte: {}", e))?;
     db::write_config(&ny_sti).map_err(|e| e.to_string())?;
     Ok(())
@@ -304,42 +323,31 @@ pub fn hent_plan(uke: i64, ar: i64, fag: String) -> Result<Option<Plan>, String>
 
 #[tauri::command]
 pub fn hent_forrige_plan(uke: i64, ar: i64, fag: String) -> Result<Option<PlanForrige>, String> {
-    let (pu, pa) = if uke == 1 { (52, ar - 1) } else { (uke - 1, ar) };
     let conn = db::get_connection().map_err(|e| e.to_string())?;
-    let plan: Option<Plan> = conn
-        .query_row(
-            "SELECT id, uke, år, fag, tema, aktivitet, arbeidskrav FROM planer WHERE uke=?1 AND år=?2 AND fag=?3",
-            params![pu, pa, fag],
-            map_plan,
-        )
-        .optional()
-        .map_err(|e| e.to_string())?;
-    Ok(plan.map(|p| PlanForrige {
-        id: p.id,
-        uke: p.uke,
-        ar: p.ar,
-        fag: p.fag,
-        tema: p.tema,
-        aktivitet: p.aktivitet,
-        arbeidskrav: p.arbeidskrav,
-        visnings_uke: pu,
-    }))
-}
-
-#[tauri::command]
-pub fn hent_planer_periode(fag: String, aar: i64, start: i64, slutt: i64) -> Result<Vec<Plan>, String> {
-    let conn = db::get_connection().map_err(|e| e.to_string())?;
+    // Nyeste plan med innhold før den valgte uka. Uka rett før kan være ferie (f.eks. uke 53).
     let mut stmt = conn
         .prepare(
-            "SELECT id, uke, år, fag, tema, aktivitet, arbeidskrav FROM planer WHERE fag=?1 AND år=?2 AND uke >= ?3 AND uke <= ?4 ORDER BY uke DESC",
+            "SELECT id, uke, år, fag, tema, aktivitet, arbeidskrav FROM planer
+             WHERE fag=?1 AND (år < ?2 OR (år = ?2 AND uke < ?3)) ORDER BY år DESC, uke DESC",
         )
         .map_err(|e| e.to_string())?;
-    let result = stmt
-        .query_map(params![fag, aar, start, slutt], map_plan)
-        .map_err(|e| e.to_string())?
-        .collect::<Result<_, _>>()
-        .map_err(|e| e.to_string());
-    result
+    let rader = stmt.query_map(params![fag, ar, uke], map_plan).map_err(|e| e.to_string())?;
+    for rad in rader {
+        let p = rad.map_err(|e| e.to_string())?;
+        if har_reelt_innhold(&p.tema, &p.aktivitet, &p.arbeidskrav) {
+            return Ok(Some(PlanForrige {
+                visnings_uke: p.uke,
+                id: p.id,
+                uke: p.uke,
+                ar: p.ar,
+                fag: p.fag,
+                tema: p.tema,
+                aktivitet: p.aktivitet,
+                arbeidskrav: p.arbeidskrav,
+            }));
+        }
+    }
+    Ok(None)
 }
 
 /// Planer for et ukeintervall i stigende rekkefølge, med periodetilhørighet

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use printpdf::*;
 use serde::Deserialize;
-use tauri::AppHandle;
+use tauri::{AppHandle, Window};
 use tauri_plugin_dialog::DialogExt;
 
 const MM_TO_PT: f32 = 2.834_645_7;
@@ -48,9 +48,11 @@ fn er_trygg_lenke(url: &str) -> bool {
     ["http://", "https://", "mailto:", "tel:"].iter().any(|p| url.starts_with(p))
 }
 
-#[tauri::command]
+// async: eiervinduet må svare mens Windows-dialogen er åpen, så den kan ikke kjøre på hovedtråden.
+#[tauri::command(async)]
 pub fn lagre_forhandsvisning_som_pdf(
     app: AppHandle,
+    window: Window,
     uke: i32,
     uke_tekst: Option<String>,
     sider: Vec<PdfSide>,
@@ -67,9 +69,11 @@ pub fn lagre_forhandsvisning_som_pdf(
         Some(t) if !t.trim().is_empty() => t.replace('–', "-"),
         _ => uke.to_string(),
     };
+    crate::dialog::sentrer_neste(&window);
     let sti = app
         .dialog()
         .file()
+        .set_parent(&window)
         .set_title("Lagre som PDF")
         .set_file_name(&format!("Ukeplan - Uke{}.pdf", uke_i_filnavn))
         .add_filter("PDF", &["pdf"])

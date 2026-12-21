@@ -21,6 +21,19 @@ if (fs.existsSync(html2canvasSrc)) {
     fs.copyFileSync(html2canvasSrc, path.join(vendorDir, 'html2canvas.min.js'));
 }
 
+// Matematikk: KaTeX viser formlene, MathLive er skrivefeltet. Begge bruker skriftene til KaTeX (bare woff2 trengs).
+const katexDist = path.join(__dirname, 'node_modules', 'katex', 'dist');
+if (fs.existsSync(katexDist)) {
+    ['katex.min.js', 'katex.min.css'].forEach(f => fs.copyFileSync(path.join(katexDist, f), path.join(vendorDir, f)));
+    fs.mkdirSync(path.join(vendorDir, 'fonts'), { recursive: true });
+    fs.readdirSync(path.join(katexDist, 'fonts')).filter(f => f.endsWith('.woff2'))
+        .forEach(f => fs.copyFileSync(path.join(katexDist, 'fonts', f), path.join(vendorDir, 'fonts', f)));
+}
+const mathliveSrc = path.join(__dirname, 'node_modules', 'mathlive', 'mathlive.min.js');
+if (fs.existsSync(mathliveSrc)) {
+    fs.copyFileSync(mathliveSrc, path.join(vendorDir, 'mathlive.min.js'));
+}
+
 // 2. Klargjør dist/ for Tauri frontendDist
 const distDir = path.join(__dirname, 'dist');
 if (!fs.existsSync(distDir)) {
@@ -39,21 +52,21 @@ if (!fs.existsSync(distVendorDir)) {
     }
 });
 
-['quill.js', 'quill.snow.css', 'html2canvas.min.js', 'fontawesome-all.min.css'].forEach(file => {
+['quill.js', 'quill.snow.css', 'html2canvas.min.js', 'katex.min.js', 'katex.min.css', 'mathlive.min.js', 'lisenser.txt'].forEach(file => {
     const src = path.join(vendorDir, file);
     if (fs.existsSync(src)) {
         fs.copyFileSync(src, path.join(distVendorDir, file));
     }
 });
 
-const webfontsSrcDir = path.join(vendorDir, 'webfonts');
-if (fs.existsSync(webfontsSrcDir)) {
-    const webfontsDistDir = path.join(distVendorDir, 'webfonts');
-    if (!fs.existsSync(webfontsDistDir)) {
-        fs.mkdirSync(webfontsDistDir, { recursive: true });
+const fontsSrcDir = path.join(vendorDir, 'fonts');
+if (fs.existsSync(fontsSrcDir)) {
+    const fontsDistDir = path.join(distVendorDir, 'fonts');
+    if (!fs.existsSync(fontsDistDir)) {
+        fs.mkdirSync(fontsDistDir, { recursive: true });
     }
-    fs.readdirSync(webfontsSrcDir).forEach(file => {
-        fs.copyFileSync(path.join(webfontsSrcDir, file), path.join(webfontsDistDir, file));
+    fs.readdirSync(fontsSrcDir).forEach(file => {
+        fs.copyFileSync(path.join(fontsSrcDir, file), path.join(fontsDistDir, file));
     });
 }
 

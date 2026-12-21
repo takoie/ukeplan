@@ -1,5 +1,6 @@
 mod commands;
 mod db;
+mod dialog;
 mod pdf_export;
 
 use tauri::{AppHandle, Manager, Window};
@@ -26,19 +27,23 @@ fn app_close(app: AppHandle) {
     app.exit(0);
 }
 
-#[tauri::command]
-fn open_db_dialog(app: AppHandle) -> Option<String> {
-    let file = app.dialog().file().add_filter("Database", &["db"]).blocking_pick_file();
+// async: eiervinduet må svare mens Windows-dialogen er åpen, så den kan ikke kjøre på hovedtråden.
+#[tauri::command(async)]
+fn open_db_dialog(app: AppHandle, window: Window) -> Option<String> {
+    dialog::sentrer_neste(&window);
+    let file = app.dialog().file().set_parent(&window).add_filter("Database", &["db"]).blocking_pick_file();
     file.and_then(|p| match p {
         tauri_plugin_dialog::FilePath::Path(path) => Some(path.to_string_lossy().to_string()),
         _ => None,
     })
 }
 
-#[tauri::command]
-fn save_db_dialog(app: AppHandle) -> Option<String> {
+#[tauri::command(async)]
+fn save_db_dialog(app: AppHandle, window: Window) -> Option<String> {
+    dialog::sentrer_neste(&window);
     let file = app.dialog()
         .file()
+        .set_parent(&window)
         .set_title("Opprett ny database")
         .set_file_name("ukeplaner_database.db")
         .add_filter("Database", &["db"])
@@ -50,19 +55,12 @@ fn save_db_dialog(app: AppHandle) -> Option<String> {
 }
 
 #[tauri::command]
-fn prepare_for_update() {}
-
-#[tauri::command]
 fn restart_app(app: AppHandle) {
     tauri::process::restart(&app.env());
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    if let Err(e) = db::init_db(&db::get_active_db_path()) {
-        eprintln!("[FEIL] Kunne ikke initialisere database: {}", e);
-    }
-
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
@@ -73,9 +71,9 @@ pub fn run() {
             app_close,
             open_db_dialog,
             save_db_dialog,
-            prepare_for_update,
             restart_app,
             commands::get_db_path,
+            commands::db_status,
             commands::set_db_path,
             commands::move_db,
             commands::open_export_folder,
@@ -87,7 +85,6 @@ pub fn run() {
             commands::importer_fag,
             commands::hent_plan,
             commands::hent_forrige_plan,
-            commands::hent_planer_periode,
             commands::hent_planer_stabel,
             commands::sok_planer,
             commands::hent_tidslinje,

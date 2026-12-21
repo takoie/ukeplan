@@ -2,22 +2,67 @@
 // --ukeplan-kortbredde i styles.css slik at skjerm-snapshot og PDF blir like.
 const UKEPLAN_KORTBREDDE = 1137;
 
+// Ikonene ligger som <symbol id="i-…"> øverst i index.html.
+function ikon(navn, klasse = '') {
+    return `<svg class="i ${klasse}" aria-hidden="true"><use href="#i-${navn}"/></svg>`;
+}
+
+/* ---------- Uker (ISO) ----------
+   Et år har 52 eller 53 uker, og dagene rundt nyttår kan høre til en uke i nabo-året. Regn derfor alltid
+   med uke og år sammen. */
+function isoUke(dato = new Date()) {
+    const t = new Date(Date.UTC(dato.getFullYear(), dato.getMonth(), dato.getDate()));
+    t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7));
+    const aar = t.getUTCFullYear();
+    return { uke: Math.ceil(((t - Date.UTC(aar, 0, 1)) / 86400000 + 1) / 7), aar };
+}
+
+function ukerIAar(aar) { return isoUke(new Date(aar, 11, 28)).uke; }
+
+function mandagIUke(uke, aar) {
+    const d = new Date(aar, 0, 4);
+    d.setDate(4 - (d.getDay() + 6) % 7 + (uke - 1) * 7);
+    return d;
+}
+
+function flyttUke(uke, aar, delta) {
+    const d = mandagIUke(uke, aar);
+    d.setDate(d.getDate() + delta * 7);
+    return isoUke(d);
+}
+
+// «18.–22. jan» (mandag til fredag)
+function ukeDatoer(uke, aar, sluttUke = uke, maaned = 'short') {
+    const a = mandagIUke(uke, aar), b = mandagIUke(sluttUke, aar);
+    b.setDate(b.getDate() + 4);
+    const mnd = d => d.toLocaleDateString('nb-NO', { month: maaned }).replace('.', '');
+    return a.getMonth() === b.getMonth()
+        ? `${a.getDate()}.–${b.getDate()}. ${mnd(b)}`
+        : `${a.getDate()}. ${mnd(a)}–${b.getDate()}. ${mnd(b)}`;
+}
+
 async function invokeCommand(cmd, args) {
-    if (window.__TAURI__ && window.__TAURI__.core) {
-        return await window.__TAURI__.core.invoke(cmd, args);
-    } else if (window.__TAURI__ && window.__TAURI__.tauri) {
-        return await window.__TAURI__.tauri.invoke(cmd, args);
-    }
-    console.warn("Tauri miljø ikke funnet for kommando:", cmd);
-    return null;
+    return await window.__TAURI__.core.invoke(cmd, args);
+}
+
+// Bytter man fag, uke eller visning raskt, kan et tidligere kall bli ferdig sist. Funksjoner som venter på
+// databasen, henter derfor en «gjelder»-sjekk ved start og stopper når en nyere kjøring har tatt over.
+const sisteKjoring = {};
+function nyKjoring(navn) {
+    const nr = sisteKjoring[navn] = (sisteKjoring[navn] || 0) + 1;
+    return () => sisteKjoring[navn] === nr;
 }
 
 function showToast(message, isError = false) {
     const container = document.getElementById('toast-container');
-    if (!container) return;
+    // Ett varsel om gangen, så de ikke stabler seg over knappene. En feilmelding får stå tiden ut.
+    container.querySelectorAll('.toast').forEach(t => {
+        if (!t.classList.contains('toast-error') || t.textContent === message) t.remove();
+    });
     const toast = document.createElement('div');
     toast.className = 'toast' + (isError ? ' toast-error' : '');
-    toast.innerHTML = `<i class="fas ${isError ? 'fa-exclamation-circle' : 'fa-check-circle'}" style="color: ${isError ? '#ef4444' : '#43b581'};"></i><span>${message}</span>`;
+    toast.innerHTML = ikon(isError ? 'warn' : 'ok') + '<span></span>';
+    toast.lastChild.textContent = message;
     container.appendChild(toast);
     requestAnimationFrame(() => toast.classList.add('toast-visible'));
     setTimeout(() => {
@@ -26,6 +71,77 @@ function showToast(message, isError = false) {
     }, 3000);
 }
 
+// Spør brukeren i en dialog midt i vinduet. Svarer true/false, eller teksten i feltet når `felt` er oppgitt
+// (null hvis man avbryter).
+function spor({ tittel, tekst = '', ok = 'OK', farlig = false, felt }) {
+    const d = document.getElementById('sporsmal'), inn = document.getElementById('sporsmal-felt'), okBtn = document.getElementById('sporsmal-ok');
+    const medFelt = felt !== undefined;
+    document.getElementById('sporsmal-tittel').textContent = tittel;
+    document.getElementById('sporsmal-tekst').textContent = tekst;
+    inn.hidden = !medFelt;
+    inn.value = felt || '';
+    okBtn.textContent = ok;
+    okBtn.className = farlig ? 'btn btn-danger' : 'btn btn-primary';
+    d.returnValue = '';
+    d.showModal();
+    if (medFelt) inn.select();
+    else document.getElementById('sporsmal-avbryt').focus();
+    return new Promise(svar => d.addEventListener('close', () => {
+        const ja = d.returnValue === 'ok';
+        svar(medFelt ? (ja ? inn.value.trim() : null) : ja);
+    }, { once: true }));
+}
+document.getElementById('sporsmal-avbryt').addEventListener('click', () => document.getElementById('sporsmal').close());
+// Escape skal bare lukke spørsmålet, ikke dialogen under.
+document.getElementById('sporsmal').addEventListener('keydown', (e) => { if (e.key === 'Escape') e.stopPropagation(); });
+
+// ---------- Hoverbokser ----------
+// Alt som har title, får programmets egen boks i stedet for den fra Windows. Teksten flyttes til data-tips idet
+// man peker, så resten av koden kan sette title som vanlig.
+(() => {
+    const boks = document.createElement('div');
+    boks.id = 'tips';
+    boks.setAttribute('role', 'tooltip');
+    boks.popover = 'manual';   // legger boksen foran åpne dialoger også
+    document.body.appendChild(boks);
+    let eier = null, ventetid = null, sistSkjult = 0;
+
+    const skjul = () => {
+        clearTimeout(ventetid);
+        if (boks.matches(':popover-open')) { boks.hidePopover(); sistSkjult = Date.now(); }
+    };
+    const vis = () => {
+        if (!eier || !eier.isConnected) return;
+        boks.textContent = eier.dataset.tips;
+        boks.showPopover();
+        const e = eier.getBoundingClientRect(), b = boks.getBoundingClientRect();
+        const under = e.bottom + 7 + b.height <= innerHeight - 4;
+        boks.style.left = `${Math.max(6, Math.min(e.left + e.width / 2 - b.width / 2, innerWidth - b.width - 6))}px`;
+        boks.style.top = `${under ? e.bottom + 7 : e.top - b.height - 7}px`;
+    };
+    const start = (maal) => {
+        const el = maal.closest?.('[title], [data-tips]') || null;
+        if (el?.title) {
+            el.dataset.tips = el.title;
+            if (!el.getAttribute('aria-label') && !el.textContent.trim()) el.setAttribute('aria-label', el.title);
+            el.removeAttribute('title');
+        }
+        if (el === eier) return;
+        skjul();
+        eier = el;
+        if (!el) return;
+        // Et navn som allerede står fullt synlig på knappen, trenger ingen boks.
+        if (el.dataset.tips === el.textContent.trim() && el.scrollWidth <= el.clientWidth) return;
+        ventetid = setTimeout(vis, Date.now() - sistSkjult < 300 ? 60 : 450);
+    };
+    document.addEventListener('mouseover', (e) => start(e.target));
+    document.addEventListener('focusin', (e) => { if (e.target.matches('button:focus-visible, a:focus-visible')) start(e.target); });
+    document.addEventListener('focusout', skjul);
+    document.documentElement.addEventListener('mouseleave', () => { skjul(); eier = null; });
+    ['mousedown', 'keydown', 'wheel'].forEach(t => document.addEventListener(t, skjul, { capture: true, passive: true }));
+    window.addEventListener('blur', skjul);
+})();
+
 let autoSaveTimer = null;
 let isLoadingData = false;
 let currentSchoolYear = "";
@@ -33,6 +149,7 @@ let activeEditorFag = null;
 let activeEditorUke = null;
 let activeEditorAar = null;
 let isEditorDirty = false;
+let lagringFeilet = false;
 // Periodeplan med egne bokser per uke: { fag, aar, fra, til } mens den er aktiv.
 let stabelState = null;
 let stabelRader = [];   // { uke, aar, tema, quillAkt, quillKrav, dirty } per synlig ukerad
@@ -52,6 +169,15 @@ async function fjernInnstilling(nokkel) {
     try { await invokeCommand('slett_innstilling', { nokkel }); } catch (e) { console.error('Kunne ikke slette innstilling:', e); }
 }
 
+// Venter på lagringen som er i gang, og lagrer resten. Svarer false når noe ikke lot seg lagre.
+async function lagreUtestaende() {
+    await lagringIGang;
+    while (activeEditorFag && (autoSaveTimer || isEditorDirty)) {
+        if (!await utførLagring(true)) return false;
+    }
+    return true;
+}
+
 async function lastInnstillinger() {
     try { innstillinger = (await invokeCommand('hent_innstillinger')) || {}; } catch (e) { innstillinger = {}; }
     // Engangsflytting av periodeplan-intervaller som tidligere lå i localStorage.
@@ -65,25 +191,13 @@ async function lastInnstillinger() {
     } catch (e) { /* ikke kritisk */ }
 }
 
-// --- INITIERING ---
-// VIKTIG FIX: Alt som skal skje ved oppstart legges her for å sikre at knappene fungerer
-window.addEventListener('DOMContentLoaded', () => {
-    console.log("App initialiserer...");
-    fixLogoPath();
-    initSchoolYears();
-    updateDbPathDisplay();
-
-    // VINDUSKONTROLLER (Flyttet hit for å garantere at de virker)
-    const minBtn = document.getElementById('min-btn');
-    const maxBtn = document.getElementById('max-btn');
-    const closeBtn = document.getElementById('close-btn');
-
-    if (minBtn) minBtn.addEventListener('click', () => invokeCommand('app_minimize'));
-    if (maxBtn) maxBtn.addEventListener('click', () => invokeCommand('app_maximize'));
-    if (closeBtn) closeBtn.addEventListener('click', () => invokeCommand('app_close'));
+document.getElementById('min-btn').addEventListener('click', () => invokeCommand('app_minimize'));
+document.getElementById('max-btn').addEventListener('click', () => invokeCommand('app_maximize'));
+document.getElementById('close-btn').addEventListener('click', async () => {
+    if (await lagreUtestaende() || await spor({ tittel: 'Lukke uten å lagre?', tekst: 'Det siste du skrev er ikke lagret.', ok: 'Lukk likevel', farlig: true })) invokeCommand('app_close');
 });
 
-// --- SKOLEÅR LOGIKK ---
+/* ---------- Skoleår ---------- */
 function getInitialSchoolYear() {
     const now = new Date();
     const year = now.getFullYear();
@@ -116,7 +230,6 @@ function initSchoolYears() {
 
 function populateSchoolYearDropdown(years) {
     const sel = document.getElementById('setting-skoleaar');
-    if (!sel) return;
     sel.innerHTML = '';
     years.sort();
     years.forEach(y => {
@@ -127,14 +240,8 @@ function populateSchoolYearDropdown(years) {
     });
     sel.value = currentSchoolYear;
     sel.onchange = async () => {
-        if (autoSaveTimer || isEditorDirty) {
-            if (autoSaveTimer) clearTimeout(autoSaveTimer);
-            autoSaveTimer = null;
-            if (activeEditorFag) await utførLagring(false);
-        }
         currentSchoolYear = sel.value;
         localStorage.setItem('skoleaar', currentSchoolYear);
-        loadSubjects();
         loadSettings();
     };
 }
@@ -160,84 +267,63 @@ window.opprettNyttSkoleaar = function () {
         sel.onchange();
 
         status.textContent = `Opprettet!`;
-        status.style.color = "#43b581";
+        status.className = 'status status-ok';
     } else {
         status.textContent = "Finnes allerede.";
-        status.style.color = "#e74c3c";
+        status.className = 'status status-feil';
     }
     setTimeout(() => status.textContent = "", 3000);
 };
 
-// --- DATABASE LOGIKK ---
+/* ---------- Database ---------- */
+let dbSti = '';
+function dbIOneDrive() { return /onedrive/i.test(dbSti); }
+
 async function updateDbPathDisplay() {
+    const el = document.getElementById('current-db-path');
     try {
-        const path = await invokeCommand('get_db_path');
-        const el = document.getElementById('current-db-path');
-        if (el) el.textContent = path || "Ukjent";
+        dbSti = (await invokeCommand('get_db_path')) || '';
+        el.textContent = dbSti || "Ukjent";
     } catch (e) {
         console.error("Feil ved henting av database-sti:", e);
-        const el = document.getElementById('current-db-path');
-        if (el) el.textContent = "Feil ved tilkobling til database";
+        el.textContent = "Feil ved tilkobling til database";
+        return;
     }
+    const plassering = document.getElementById('db-plassering');
+    plassering.innerHTML = dbIOneDrive()
+        ? ikon('cloud') + 'Ukeplanene ligger i OneDrive'
+        : ikon('pc') + 'Ukeplanene ligger ikke i OneDrive. Krasjer PC-en, kan de bli borte.';
+    settLagretStatus('ok');
 }
 
-window.velgNyDatabase = async function () {
-    const status = document.getElementById('db-status');
-    status.textContent = "Venter på valg...";
-    const path = await invokeCommand('open_db_dialog');
-    if (path) {
-        status.textContent = "Bytter database...";
-        try {
-            await invokeCommand('set_db_path', { path: path });
-            status.textContent = "Oppdatert! Laster på nytt..."; setTimeout(() => location.reload(), 1000);
-        } catch (e) {
-            status.textContent = "Feil: " + e;
-            status.style.color = "#e74c3c";
-            console.error("Database-bytte exception:", e);
-        }
-    } else { status.textContent = "Avbrutt."; }
-};
+// Statuslinja under arket i Planlegger.
+function settLagretStatus(status) {
+    const el = document.getElementById('lagret-status');
+    el.classList.toggle('feil', status === 'feil');
+    el.innerHTML = status === 'venter' ? 'Lagrer …'
+        : status === 'feil' ? ikon('warn') + 'Ikke lagret'
+        : dbIOneDrive() ? ikon('cloud') + 'Lagret i OneDrive' : ikon('ok') + 'Lagret på denne PC-en';
+}
 
-window.opprettNyDatabase = async function () {
+async function byttDatabase(dialog, kommando) {
     const status = document.getElementById('db-status');
-    status.textContent = "Velg hvor...";
-    const path = await invokeCommand('save_db_dialog');
-    if (path) {
-        status.textContent = "Oppretter...";
-        try {
-            await invokeCommand('set_db_path', { path: path });
-            status.textContent = "Opprettet! Laster på nytt..."; setTimeout(() => location.reload(), 1000);
-        } catch (e) {
-            status.textContent = "Feil: " + e;
-            status.style.color = "#e74c3c";
-            console.error("Database-opprettelse exception:", e);
-        }
-    } else { status.textContent = "Avbrutt."; }
-};
-
-window.flyttDatabase = async function () {
-    const status = document.getElementById('db-status');
-    status.textContent = "Velg destinasjon...";
-    const path = await invokeCommand('save_db_dialog');
-    if (path) {
-        status.textContent = "Flytter...";
-        try {
-            await invokeCommand('move_db', { path: path });
-            status.textContent = "Flyttet! Laster på nytt..."; setTimeout(() => location.reload(), 1000);
-        } catch (e) {
-            status.textContent = "Feil: " + e;
-            status.style.color = "#e74c3c";
-            console.error("Database-flytt exception:", e);
-        }
-    } else { status.textContent = "Avbrutt."; }
-};
-
-function fixLogoPath() {
-    const aboutLogo = document.querySelector('#modal-om img');
-    if (aboutLogo) {
-        aboutLogo.src = 'ikon.png';
+    status.className = 'status';
+    status.textContent = 'Velg fil …';
+    const path = await invokeCommand(dialog);
+    if (!path) { status.textContent = ''; return; }
+    status.textContent = 'Et øyeblikk …';
+    try {
+        await invokeCommand(kommando, { path });
+        location.reload();
+    } catch (e) {
+        console.error(e);
+        status.textContent = 'Feil: ' + e;
+        status.className = 'status status-feil';
     }
 }
+document.getElementById('db-velg-btn').addEventListener('click', () => byttDatabase('open_db_dialog', 'set_db_path'));
+document.getElementById('db-ny-btn').addEventListener('click', () => byttDatabase('save_db_dialog', 'set_db_path'));
+document.getElementById('db-flytt-btn').addEventListener('click', () => byttDatabase('save_db_dialog', 'move_db'));
 
 // Quill godtar «khanacademy.org» som relativ lenke (den får appens protokoll). Legg derfor til https://
 // (eller mailto: for e-postadresser) før Quill sjekker og lagrer adressen.
@@ -245,8 +331,75 @@ const QuillLenke = Quill.import('formats/link');
 const quillLenkeSanitize = QuillLenke.sanitize;
 QuillLenke.sanitize = function (url) { return quillLenkeSanitize.call(this, normaliserLenkeUrl(url)); };
 
+// ---------- Matematikk ----------
+// En formel lagres som <span class="ql-formula" data-value="LaTeX"></span>, og tegnes med KaTeX når den vises.
+function formelHtml(latex, streng = false) {
+    return katex.renderToString('\\displaystyle ' + latex, {
+        output: 'html', throwOnError: streng, strict: false,
+        // Kommandoer MathLive skriver, som KaTeX ikke kjenner.
+        macros: { '\\differentialD': '\\mathrm{d}', '\\exponentialE': 'e', '\\imaginaryI': 'i', '\\mleft': '\\left', '\\mright': '\\right' }
+    });
+}
+
+const QuillEmbed = Quill.import('blots/embed');
+class FormelBlot extends QuillEmbed {
+    static create(latex) {
+        const node = super.create(latex);
+        node.setAttribute('data-value', latex);
+        return node;
+    }
+    static value(node) { return node.getAttribute('data-value'); }
+    constructor(node) {
+        node.innerHTML = formelHtml(node.getAttribute('data-value') || '');
+        super(node);
+    }
+}
+FormelBlot.blotName = 'formula';
+FormelBlot.className = 'ql-formula';
+FormelBlot.tagName = 'SPAN';
+Quill.register(FormelBlot, true);
+
+// Innholdet i et skrivefelt slik det lagres: formlene uten den ferdige tegningen.
+function feltHtml(quill) {
+    if (!quill.root.querySelector('.ql-formula')) return quill.root.innerHTML;
+    const kopi = quill.root.cloneNode(true);
+    kopi.querySelectorAll('.ql-formula').forEach(f => f.replaceChildren());
+    return kopi.innerHTML;
+}
+
+// Tegner formlene i lagret innhold som skal vises i et ukeplankort.
+function tegnFormler(html) {
+    if (!html || !html.includes('ql-formula')) return html;
+    const dok = new DOMParser().parseFromString(html, 'text/html');
+    // html2canvas legger listemerket øverst på linja, ikke ved teksten, når en brøk gjør linja høy. Skriv det selv.
+    dok.querySelectorAll('li').forEach(li => {
+        if (!li.querySelector('.ql-formula')) return;
+        const merke = dok.createElement('span');
+        merke.className = 'li-merke';
+        merke.textContent = li.parentElement.tagName === 'OL' ? `${[...li.parentElement.children].indexOf(li) + 1}.` : '•';
+        li.classList.add('eget-merke');
+        li.prepend(merke);
+    });
+    dok.querySelectorAll('.ql-formula').forEach(f => { f.innerHTML = formelHtml(f.getAttribute('data-value') || ''); });
+    return dok.body.innerHTML;
+}
+
 const toolbarOptions = [['bold', 'italic', 'underline', 'strike'], [{ 'list': 'ordered' }, { 'list': 'bullet' }], [{ 'color': [] }, { 'background': [] }], ['link'], ['clean']];
-const quillOptions = { theme: 'snow', modules: { toolbar: toolbarOptions }, spellcheck: false };
+// Dagsoverskriftene («Mandag:») er fete. Quill tar med seg formateringen til neste linje ved Enter, så teksten
+// under ble også fet. Fjern fet skrift før Quills egen Enter-håndtering når markøren står rett bak et kolon.
+const quillTastatur = {
+    bindings: {
+        dagoverskriftEnter: {
+            key: 13,
+            handler: function (range, context) {
+                if (context.format.bold && /:\s*$/.test(context.prefix)) delete context.format.bold;
+                return true;
+            }
+        },
+        matematikk: { key: 'M', shortKey: true, handler: function () { apneFormel(this.quill); } }
+    }
+};
+const quillOptions = { theme: 'snow', modules: { toolbar: toolbarOptions, keyboard: quillTastatur }, spellcheck: false };
 
 // Eksempeladresse i lenkeboksen, og klikk på adressen i lenkeboksen åpner nettleseren (ikke appvinduet).
 function klargjorLenkeEditor(quill) {
@@ -277,90 +430,251 @@ const quillKrav = new Quill('#editor-krav', quillOptions);
 klargjorLenkeEditor(quillAkt); klargjorLenkeEditor(quillKrav);
 quillAkt.root.setAttribute('spellcheck', 'false'); quillKrav.root.setAttribute('spellcheck', 'false');
 
-function setupEmojiPicker(quill) {
-    const toolbar = quill.getModule('toolbar').container;
+// Hvert felt har sin egen Quill-verktøylinje, så fet, farger og lister alltid viser riktig tilstand. Alle legges
+// øverst i arket, og bare linja til feltet man skriver i, er synlig.
+const VERKTOY_TITLER = {
+    'ql-bold': 'Fet', 'ql-italic': 'Kursiv', 'ql-underline': 'Understreket', 'ql-strike': 'Gjennomstreket',
+    'ql-link': 'Lenke (Ctrl+K)', 'ql-clean': 'Fjern formatering', 'ql-color': 'Tekstfarge', 'ql-background': 'Marker med farge'
+};
+function visVerktoylinje(quill) {
+    document.querySelectorAll('#verktoy .ql-toolbar').forEach(t => t.classList.remove('vises'));
+    quill.getModule('toolbar').container.classList.add('vises');
+}
+function flyttVerktoylinje(quill) {
+    const linje = quill.getModule('toolbar').container;
+    document.getElementById('verktoy').appendChild(linje);
+    Object.entries(VERKTOY_TITLER).forEach(([klasse, tittel]) => linje.querySelectorAll('.' + klasse).forEach(k => { k.title = tittel; }));
+    linje.querySelectorAll('.ql-list').forEach(k => { k.title = k.value === 'ordered' ? 'Nummerert liste' : 'Punktliste'; });
+    quill.root.addEventListener('focus', () => visVerktoylinje(quill));
+}
 
-    const formatsGroup = document.createElement('span');
-    formatsGroup.className = 'ql-formats';
-    formatsGroup.style.position = 'relative';
+// Første ord er navnet som vises når man peker på ikonet. Resten er søkeord.
+const IKONER = {
+    'Skole': '📝 notat skrive oppgave|✏️ blyant skrive|🖊️ penn skrive|📚 bøker lese pensum|📖 bok lese|📓 skrivebok|📄 ark dokument|📋 utklippstavle liste|📎 binders vedlegg|📁 mappe|✂️ saks klippe|📏 linjal måle|📐 vinkel geometri matematikk|🧮 kuleramme regne matematikk|🎒 sekk skolesekk|🏫 skole|🎓 studenthatt eksamen|👩‍🏫 lærer undervisning|🗣️ snakke muntlig fremføring|👥 gruppe samarbeid|👤 person alene individuelt|🧠 hjerne tenke|🏠 hjem hjemme lekse|🚌 buss tur',
+    'Fag': '➕ pluss matematikk|➖ minus matematikk|✖️ gange matematikk|➗ dele matematikk|📈 graf stige funksjon|📉 graf synke|📊 diagram statistikk|🧪 reagensrør kjemi naturfag|🔬 mikroskop biologi naturfag|⚗️ kolbe kjemi|🧬 dna biologi|⚛️ atom fysikk|🧲 magnet fysikk|⚡ lyn strøm energi|🔋 batteri strøm|🔭 teleskop astronomi|🌍 jordklode geografi samfunnsfag|🗺️ kart geografi|🏛️ tempel historie|⚖️ vekt lov rett samfunnsfag|🗳️ stemme valg demokrati|💰 penger økonomi|🎨 palett kunst|🎭 teater drama|🎵 note musikk|🎸 gitar musikk|🎹 piano musikk|🔨 hammer verktøy håndverk|🔧 skiftenøkkel verkstad|🧵 tråd sy|🍳 steke mat og helse|⛑️ hjelm førstehjelp|🌱 spire plante natur',
+    'Digitalt': '💻 pc datamaskin|🖥️ skjerm|📱 mobil telefon|⌨️ tastatur|🖨️ skriver utskrift|📷 kamera bilde|🎥 film video|🎬 klapper film|🎧 hodetelefoner lytte|🎤 mikrofon lyd opptak|▶️ spill av video|🔗 lenke|📧 e-post|🌐 internett nett|🔍 søk finne|🤖 robot ki programmering|🎮 spill|💾 lagre',
+    'Beskjeder': '✅ ferdig ok hake|☑️ avkrysset hake|❌ kryss feil nei|⚠️ varsel advarsel obs|❗ utropstegn viktig|❓ spørsmål|ℹ️ informasjon|💡 lyspære tips idé|📌 tegnestift husk|📍 sted kart|🚩 flagg frist|🔔 bjelle påminnelse|📣 ropert beskjed|💬 snakkeboble diskusjon|🔒 lås|🔑 nøkkel fasit|🎯 blink mål|🏁 målflagg ferdig|🚫 forbudt|🔁 gjenta repetisjon|➡️ pil høyre|⬅️ pil venstre|⬆️ pil opp levere|⬇️ pil ned laste ned|⭐ stjerne|🔴 rød sirkel|🟠 oransje sirkel|🟡 gul sirkel|🟢 grønn sirkel|🔵 blå sirkel|🟣 lilla sirkel|⚫ svart sirkel|⚪ hvit sirkel',
+    'Tid og dager': '📅 kalender dato|🗓️ kalender uke|⏰ vekkerklokke tid frist|⏱️ stoppeklokke tid|⏳ timeglass tid|🕐 klokke time|☀️ sol sommer|⛅ sky sol vær|🌧️ regn vær|❄️ snø vinter|🍂 løv høst høstferie|🌷 tulipan vår|🐣 kylling påske|🎃 gresskar halloween|🎄 juletre jul|🎅 julenisse jul|🎁 gave|🕯️ lys advent|🎆 fyrverkeri nyttår|🎂 kake bursdag|🏖️ strand ferie|⛷️ ski vinterferie|🏕️ telt tur',
+    'Ansikter og hender': '😊 smil glad|😃 glad|😄 ler|😂 lattertårer morsom|😉 blunk|😍 forelsket|😎 solbriller kul|🤔 tenker|🤓 nerd briller|😮 overrasket|😴 sover trøtt|😅 svette puh|😢 trist gråter|😬 anstrengt|🥳 fest|🤩 begeistret|👍 tommel opp bra|👎 tommel ned|👏 klapp applaus|🙌 jubel hender opp|👋 vinke hei|🙏 takk|💪 sterk muskel|🤝 håndtrykk samarbeid avtale|✋ hånd opp|👉 peke høyre|👀 øyne se',
+    'Aktivitet og annet': '⚽ fotball gym|🏀 basketball gym|🏐 volleyball gym|🎾 tennis|🏓 bordtennis|🏃 løpe gym|🚶 gå tur|🚴 sykle|🏊 svømme|🧘 yoga ro|👟 joggesko gymtøy|🏆 pokal vinner|🥇 gullmedalje|🎉 konfetti feire|🎈 ballong|🔥 ild bra|🌟 glitrende stjerne|💯 hundre|❤️ hjerte rødt|💙 hjerte blått|💚 hjerte grønt|🌈 regnbue|🍎 eple|🍕 pizza|☕ kaffe pause|🥪 matpakke lunsj|🎲 terning sannsynlighet|♟️ sjakk|🧩 puslespill|🐶 hund|🐱 katt|🌳 tre natur|♻️ gjenvinning miljø'
+};
+// Én velger, som flyttes til verktøylinja den åpnes fra.
+let ikonVelger = null, ikonQuill = null;
 
-    const btn = document.createElement('button');
-    btn.className = 'ql-emoji-btn';
-    btn.type = 'button';
-    btn.title = 'Sett inn ikon';
-    btn.innerHTML = '<i class="far fa-smile" style="font-size: 14px; color:#cbd5e1;"></i>';
-
-    const popover = document.createElement('div');
-    popover.className = 'emoji-popover glass-panel';
-    popover.style.display = 'none';
-
-    const categories = [
-        {
-            name: "Skole & Fag",
-            emojis: ["📝", "📚", "📖", "✏️", "💻", "🧪", "🔬", "🎨", "🎵", "⚽", "🏀", "🎓"]
-        },
-        {
-            name: "Status & Vurdering",
-            emojis: ["✅", "❌", "⚠️", "ℹ️", "❓", "❗", "💡", "⭐", "🔴", "🟢", "🔵", "🟡", "📌", "🚩"]
-        },
-        {
-            name: "Reaksjoner & Symboler",
-            emojis: ["👍", "👎", "😊", "😃", "🎉", "🔥", "👏", "🙌", "💯", "🌟", "💬", "📅", "⏰", "⏳"]
-        }
-    ];
-
-    categories.forEach(cat => {
-        const catTitle = document.createElement('div');
-        catTitle.className = 'emoji-cat-title';
-        catTitle.textContent = cat.name;
-        popover.appendChild(catTitle);
-
-        const grid = document.createElement('div');
-        grid.className = 'emoji-grid';
-
-        cat.emojis.forEach(emoji => {
-            const item = document.createElement('button');
-            item.type = 'button';
-            item.className = 'emoji-item';
-            item.textContent = emoji;
-            item.onclick = (e) => {
-                e.stopPropagation();
-                const sel = quill.getSelection(true);
-                const idx = sel ? sel.index : quill.getLength();
-                quill.insertText(idx, emoji + " ");
-                quill.setSelection(idx + emoji.length + 1);
-                popover.style.display = 'none';
-                document.querySelectorAll('.editor-grid > div').forEach(d => d.style.zIndex = '1');
-            };
-            grid.appendChild(item);
+function byggIkonVelger() {
+    ikonVelger = document.createElement('div');
+    ikonVelger.className = 'emoji-popover';
+    ikonVelger.innerHTML = '<input type="search" class="felt" placeholder="Søk, f.eks. frist eller jul" aria-label="Søk etter ikon" spellcheck="false" autocomplete="off"><div class="emoji-liste"></div>';
+    const liste = ikonVelger.querySelector('.emoji-liste');
+    const sokefelt = ikonVelger.querySelector('input');
+    const alle = Object.entries(IKONER).map(([navn, rad]) => [navn, rad.split('|').map(i => {
+        const mellom = i.indexOf(' ');
+        return { tegn: i.slice(0, mellom), ord: i.slice(mellom + 1) };
+    })]);
+    const tegnListe = () => {
+        const sok = sokefelt.value.trim().toLowerCase();
+        const siste = (innstillinger['ikoner_sist'] || '').split(' ');
+        const flate = alle.flatMap(([navn, ikoner]) => ikoner.map(i => ({ ...i, sok: `${i.ord} ${navn}`.toLowerCase() })));
+        const grupper = sok ? [['Treff', flate.filter(i => i.sok.includes(sok))]]
+            : [['Sist brukt', siste.map(t => flate.find(i => i.tegn === t)).filter(Boolean)], ...alle];
+        liste.replaceChildren();
+        grupper.filter(([, ikoner]) => ikoner.length).forEach(([navn, ikoner]) => {
+            const tittel = document.createElement('div');
+            tittel.className = 'emoji-cat-title';
+            tittel.textContent = navn;
+            const rute = document.createElement('div');
+            rute.className = 'emoji-grid';
+            ikoner.forEach(i => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'emoji-item';
+                b.textContent = i.tegn;
+                b.title = i.ord.charAt(0).toUpperCase() + i.ord.slice(1).split(' ')[0];
+                b.setAttribute('aria-label', b.title);
+                b.onclick = () => settInnIkon(i.tegn);
+                rute.appendChild(b);
+            });
+            liste.append(tittel, rute);
         });
-        popover.appendChild(grid);
-    });
-
-    btn.onclick = (e) => {
-        e.stopPropagation();
-        document.querySelectorAll('.emoji-popover').forEach(p => {
-            if (p !== popover) p.style.display = 'none';
-        });
-        const isHidden = popover.style.display === 'none';
-        popover.style.display = isHidden ? 'block' : 'none';
-        document.querySelectorAll('.editor-grid > div').forEach(d => d.style.zIndex = '1');
-        const col = btn.closest('.editor-grid > div');
-        if (col && isHidden) col.style.zIndex = '9999';
+        if (!liste.firstChild) liste.innerHTML = '<p class="mut">Ingen treff. Prøv et annet ord.</p>';
+        liste.scrollTop = 0;
     };
+    sokefelt.addEventListener('input', tegnListe);
+    ikonVelger.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { e.stopPropagation(); lukkIkonVelger(); ikonQuill.focus(); }
+        if (e.key === 'Enter' && e.target === sokefelt) { e.preventDefault(); if (sokefelt.value.trim()) liste.querySelector('.emoji-item')?.click(); }
+    });
+    ikonVelger.apne = () => { sokefelt.value = ''; tegnListe(); sokefelt.focus(); };
+}
 
-    formatsGroup.appendChild(btn);
-    formatsGroup.appendChild(popover);
-    toolbar.appendChild(formatsGroup);
+function lukkIkonVelger() { ikonVelger?.remove(); }
+
+function settInnIkon(tegn) {
+    const { index, length } = ikonQuill.getSelection(true);
+    if (length) ikonQuill.deleteText(index, length, 'user');
+    ikonQuill.insertText(index, tegn + ' ', 'user');
+    ikonQuill.setSelection(index + tegn.length + 1, 0, 'user');
+    const siste = (innstillinger['ikoner_sist'] || '').split(' ').filter(t => t && t !== tegn);
+    settInnstilling('ikoner_sist', [tegn, ...siste].slice(0, 16).join(' '));
+    lukkIkonVelger();
+}
+
+function leggTilSettInnKnapper(quill) {
+    const gruppe = document.createElement('span');
+    gruppe.className = 'ql-formats';
+    gruppe.style.position = 'relative';
+    const knapp = (klasse, tittel, ikonNavn, onclick) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = klasse;
+        b.title = tittel;
+        b.setAttribute('aria-label', tittel);
+        b.innerHTML = ikon(ikonNavn);
+        b.onclick = onclick;
+        gruppe.appendChild(b);
+    };
+    knapp('ql-formel-btn', 'Matematikk (Ctrl+M)', 'rot', () => apneFormel(quill));
+    knapp('ql-emoji-btn', 'Sett inn ikon', 'smile', () => {
+        const apen = ikonVelger?.parentElement === gruppe;
+        lukkIkonVelger();
+        if (apen) return;
+        if (!ikonVelger) byggIkonVelger();
+        ikonQuill = quill;
+        gruppe.appendChild(ikonVelger);
+        ikonVelger.apne();
+    });
+    quill.getModule('toolbar').container.appendChild(gruppe);
+    // Trykk på en formel i teksten for å endre den.
+    quill.root.addEventListener('click', (e) => {
+        const node = e.target.closest('.ql-formula');
+        if (node) apneFormel(quill, Quill.find(node));
+    });
 }
 
 document.addEventListener('click', (e) => {
-    if (!e.target.closest('.emoji-popover') && !e.target.closest('.ql-emoji-btn')) {
-        document.querySelectorAll('.emoji-popover').forEach(p => p.style.display = 'none');
-        document.querySelectorAll('.editor-grid > div').forEach(d => d.style.zIndex = '1');
-    }
+    if (ikonVelger?.isConnected && !e.target.closest('.emoji-popover, .ql-emoji-btn')) lukkIkonVelger();
 });
-setupEmojiPicker(quillAkt); setupEmojiPicker(quillKrav);
+
+// Knappene i matematikkvinduet: [navn, slik knappen ser ut, det som settes inn]. «#0» er det markerte eller en tom
+// rute, «#@» er tegnet foran markøren og «#?» er en tom rute.
+const FORMEL_KNAPPER = {
+    'Oppsett': [
+        ['Brøk', '\\frac{a}{b}', '\\frac{#0}{#?}'], ['Opphøyd i andre', 'x^2', '#@^2'], ['Potens', 'x^n', '#@^{#?}'], ['Senket skrift', 'x_1', '#@_{#?}'],
+        ['Kvadratrot', '\\sqrt{x}', '\\sqrt{#0}'], ['Rot med valgfritt tall', '\\sqrt[n]{x}', '\\sqrt[#?]{#0}'], ['Parentes', '(x)', '\\left(#0\\right)'],
+        ['Absoluttverdi', '|x|', '\\left|#0\\right|'], ['Vektor', '\\vec{v}', '\\vec{#0}'], ['Vektor med to bokstaver', '\\overrightarrow{AB}', '\\overrightarrow{#0}'],
+        ['Likningssett', '\\begin{cases}x\\\\y\\end{cases}', '\\begin{cases}#?\\\\#?\\end{cases}']
+    ],
+    'Tegn': [
+        ['Gange', '\\cdot'], ['Dele', ':'], ['Pluss-minus', '\\pm'], ['Ikke lik', '\\ne'], ['Omtrent lik', '\\approx'], ['Mindre enn', '<'], ['Større enn', '>'],
+        ['Mindre enn eller lik', '\\le'], ['Større enn eller lik', '\\ge'], ['Medfører', '\\Rightarrow'], ['Ekvivalent med', '\\Leftrightarrow'], ['Pil', '\\rightarrow'],
+        ['Element i', '\\in'], ['Reelle tall', '\\mathbb{R}'], ['Uendelig', '\\infty'], ['Grader', '^\\circ', '#@^{\\circ}'], ['Prosent', '\\%'], ['Vinkel', '\\angle'],
+        ['Parallell', '\\parallel'], ['Vinkelrett', '\\perp'], ['Pi', '\\pi'], ['Alfa', '\\alpha'], ['Beta', '\\beta'], ['Theta', '\\theta'], ['Delta', '\\Delta'], ['Lambda', '\\lambda']
+    ],
+    'Funksjoner': [
+        ['Sinus', '\\sin'], ['Cosinus', '\\cos'], ['Tangens', '\\tan'], ['Logaritme', '\\lg'], ['Naturlig logaritme', '\\ln'],
+        ['Grenseverdi', '\\lim', '\\lim_{#?\\to#?}'], ['Integral', '\\int', '\\int #0\\,\\mathrm{d}x'], ['Bestemt integral', '\\int_a^b', '\\int_{#?}^{#?}#0\\,\\mathrm{d}x'],
+        ['Sum', '\\Sigma', '\\sum_{#?}^{#?}#0']
+    ]
+};
+let formelFelt = null, formelMaal = null;
+
+function formelFeil(tekst) { document.getElementById('formel-feil').textContent = tekst; }
+
+// MathLive er stort og trengs bare her, så det lastes første gang vinduet åpnes.
+async function klargjorFormelvindu() {
+    if (formelFelt) return;
+    if (!window.MathLive) await new Promise((ok, feil) => {
+        const s = document.createElement('script');
+        s.src = 'vendor/mathlive.min.js';
+        s.onload = ok;
+        s.onerror = () => feil(new Error('Fant ikke vendor/mathlive.min.js'));
+        document.head.appendChild(s);
+    });
+    const { MathfieldElement } = window.MathLive;
+    MathfieldElement.fontsDirectory = null;   // skriftene kommer fra katex.min.css
+    MathfieldElement.soundsDirectory = null;
+    MathfieldElement.decimalSeparator = ',';
+    const felt = new MathfieldElement();
+    felt.setAttribute('aria-label', 'Formel');
+    felt.mathVirtualKeyboardPolicy = 'manual';
+    felt.popoverPolicy = 'off';
+    felt.mathModeSpace = '\\:';
+    document.getElementById('formel-felt').replaceChildren(felt);
+    felt.menuItems = [];
+    const latex = document.getElementById('formel-latex');
+    felt.addEventListener('input', () => { latex.value = felt.value; formelFeil(''); });
+    felt.addEventListener('keydown', (e) => {
+        // I MathLives kommandomodus («\frac») fullfører Enter kommandoen, og Escape avbryter den.
+        if (!['Enter', 'Escape'].includes(e.key) || felt.mode === 'latex') return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.key === 'Enter') settInnFormel();
+        else document.getElementById('formel').close();
+    }, { capture: true });
+    latex.addEventListener('input', () => { felt.setValue(latex.value, { silenceNotifications: true }); formelFeil(''); });
+
+    const grupper = Object.entries(FORMEL_KNAPPER).map(([navn, rad]) => {
+        const gruppe = document.createElement('div');
+        gruppe.className = 'formel-gruppe';
+        gruppe.setAttribute('role', 'group');
+        gruppe.setAttribute('aria-label', navn);
+        rad.forEach(([tittel, vis, settInn = vis]) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'btn';
+            b.title = tittel;
+            b.setAttribute('aria-label', tittel);
+            b.innerHTML = katex.renderToString(vis, { output: 'html' });
+            b.onclick = () => { felt.insert(settInn, { focus: true, selectionMode: 'placeholder' }); latex.value = felt.value; formelFeil(''); };
+            gruppe.appendChild(b);
+        });
+        return gruppe;
+    });
+    document.getElementById('formel-knapper').replaceChildren(...grupper);
+    formelFelt = felt;
+}
+
+// blot: formelen som skal endres. Uten den settes en ny formel inn der markøren står.
+async function apneFormel(quill, blot = null) {
+    const utvalg = blot ? { index: quill.getIndex(blot), length: 1 } : quill.getSelection(true);
+    try { await klargjorFormelvindu(); }
+    catch (e) { console.error(e); return showToast('Kunne ikke åpne matematikkvinduet', true); }
+    const vindu = document.getElementById('formel');
+    if (vindu.open) return;
+    formelMaal = { quill, utvalg };
+    const verdi = blot ? FormelBlot.value(blot.domNode) : '';
+    document.getElementById('formel-tittel').textContent = blot ? 'Endre matematikk' : 'Sett inn matematikk';
+    document.getElementById('formel-ok').textContent = blot ? 'Lagre endringen' : 'Sett inn';
+    document.getElementById('formel-latex').value = verdi;
+    formelFeil('');
+    vindu.showModal();
+    formelFelt.setValue(verdi, { silenceNotifications: true });
+    formelFelt.focus();
+    formelFelt.executeCommand('moveToMathfieldEnd');
+}
+
+function settInnFormel() {
+    // «3,5» er et desimaltall. Uten klammer setter LaTeX mellomrom etter kommaet.
+    const latex = document.getElementById('formel-latex').value.trim().replace(/(\d),(?=\d)/g, '$1{,}');
+    if (!latex) return formelFeil('Skriv inn en formel først.');
+    if (latex.includes('\\placeholder')) return formelFeil('Fyll ut de tomme rutene først.');
+    try { formelHtml(latex, true); }
+    catch (e) { return formelFeil('Formelen kan ikke vises. Sjekk det som står i LaTeX-feltet.'); }
+    const { quill, utvalg } = formelMaal;
+    document.getElementById('formel').close();
+    if (utvalg.length) quill.deleteText(utvalg.index, utvalg.length, 'user');
+    quill.insertEmbed(utvalg.index, 'formula', latex, 'user');
+    quill.setSelection(utvalg.index + 1, 0, 'user');
+}
+document.getElementById('formel-ok').addEventListener('click', settInnFormel);
+document.getElementById('formel-latex').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); settInnFormel(); } });
+document.getElementById('formel-avbryt').addEventListener('click', () => document.getElementById('formel').close());
+// Escape skal bare lukke matematikkvinduet, ikke noe under det.
+document.getElementById('formel').addEventListener('keydown', (e) => { if (e.key === 'Escape') e.stopPropagation(); });
+document.getElementById('formel').addEventListener('close', () => formelMaal?.quill.focus());
+
+leggTilSettInnKnapper(quillAkt); leggTilSettInnKnapper(quillKrav);
+flyttVerktoylinje(quillAkt); flyttVerktoylinje(quillKrav); visVerktoylinje(quillAkt);
 
 // UTF-8 trygge base64-hjelpefunksjoner for delingskoder
 function utf8ToBase64(str) {
@@ -563,83 +877,127 @@ const SPRAK_CONFIG = {
     }
 };
 
-document.getElementById('menu-archive-toggle').addEventListener('click', function () { this.classList.toggle('menu-open'); document.getElementById('archive-submenu').classList.toggle('open'); });
-document.getElementById('menu-export-toggle').addEventListener('click', function () { this.classList.toggle('menu-open'); document.getElementById('export-submenu').classList.toggle('open'); });
-document.getElementById('menu-settings-toggle').addEventListener('click', function () { this.classList.toggle('menu-open'); document.getElementById('settings-submenu').classList.toggle('open'); });
+// Nedtrekk: knapper med data-fall åpner .fall i samme .dd. Bare ett er åpent om gangen.
+function lukkNedtrekk(unntatt = null) {
+    document.querySelectorAll('.dd.apen').forEach(d => { if (d !== unntatt) d.classList.remove('apen'); });
+}
+document.addEventListener('click', (e) => {
+    const knapp = e.target.closest('[data-fall]');
+    const dd = knapp && knapp.closest('.dd');
+    lukkNedtrekk(dd || (e.target.closest('.uke-fall') ? e.target.closest('.dd') : null));
+    if (!dd) return;
+    dd.classList.toggle('apen');
+    if (dd.classList.contains('apen')) dd.dispatchEvent(new CustomEvent('apnet'));
+});
+document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const apen = document.querySelector('.dd.apen');
+    if (apen) { lukkNedtrekk(); apen.querySelector('[data-fall]').focus(); return; }
+    document.querySelectorAll('.modal').forEach(m => { m.style.display = 'none'; });
+});
+
+const MENYVALG = {
+    'editor': ['menu-editor'], 'preview': ['menu-preview'], 'fag': ['menu-fag'],
+    'search': ['menu-search', 'menu-archive-toggle'], 'timeline': ['menu-timeline', 'menu-archive-toggle'],
+    'export': ['menu-export', 'menu-settings'],
+    'settings-utseende': ['menu-settings-utseende', 'menu-settings'],
+    'settings-skriving': ['menu-settings-skriving', 'menu-settings'],
+    'settings-skoleaar': ['menu-settings-skoleaar', 'menu-settings'],
+    'settings-db': ['menu-settings-db', 'menu-settings'],
+    'about': ['menu-about', 'menu-settings'], 'changelog': ['menu-changelog', 'menu-settings']
+};
+
+// Fanen som åpnes når man trykker på «Innstillinger» i menyen: den man sist var på.
+let sisteInnstilling = 'settings-utseende';
 
 window.switchView = async function (viewName) {
-    if (viewName !== 'editor' && (autoSaveTimer || isEditorDirty)) {
-        if (autoSaveTimer) clearTimeout(autoSaveTimer);
-        autoSaveTimer = null;
-        if (activeEditorFag) await utførLagring(false);
-    }
+    const gjelder = nyKjoring('visning');
+    if (MENYVALG[viewName].includes('menu-settings')) sisteInnstilling = viewName;
     document.querySelectorAll('.menu-item, .submenu-item').forEach(el => el.classList.remove('active'));
+    MENYVALG[viewName].forEach(id => document.getElementById(id).classList.add('active'));
 
-    if (viewName === 'editor') { document.getElementById('menu-editor').classList.add('active'); if (currentFagData.length > 0) loadPlan(); }
-    if (viewName === 'preview') {
-        document.getElementById('menu-preview').classList.add('active');
-        await loadPreviewDropdown();
+    await lagreUtestaende();
+    if (!gjelder()) return;
+
+    if (viewName === 'editor' && currentFagData.length > 0) await loadPlan();
+    if (viewName === 'preview') await loadPreviewDropdown();
+    if (!gjelder()) return;
+    if (viewName === 'fag') loadSettings();
+    if (viewName === 'search') loadSearchDropdown();
+    if (viewName === 'timeline') loadTimelineDropdown();
+    if (viewName === 'export') {
+        loadExportDropdown();
+        loadPdfDropdown();
+        document.getElementById('export-status').textContent = "";
+        document.getElementById('import-status').textContent = "";
     }
-    if (viewName === 'fag') { document.getElementById('menu-fag').classList.add('active'); loadSettings(); }
-
-    if (viewName === 'search') { document.getElementById('menu-search').classList.add('active'); document.getElementById('menu-archive-toggle').classList.add('active'); loadSearchDropdown(); }
-    if (viewName === 'timeline') { document.getElementById('menu-timeline').classList.add('active'); document.getElementById('menu-archive-toggle').classList.add('active'); loadTimelineDropdown(); }
-    if (viewName === 'export-fag') { document.getElementById('menu-export-fag').classList.add('active'); document.getElementById('menu-export-toggle').classList.add('active'); loadExportDropdown(); document.getElementById('export-status').innerText = ""; document.getElementById('import-status').innerText = ""; }
-    if (viewName === 'export-pdf') { document.getElementById('menu-export-pdf').classList.add('active'); document.getElementById('menu-export-toggle').classList.add('active'); loadPdfDropdown(); }
-
-    if (viewName === 'settings-skoleaar') { document.getElementById('menu-settings-skoleaar').classList.add('active'); document.getElementById('menu-settings-toggle').classList.add('active'); }
-    if (viewName === 'settings-db') { document.getElementById('menu-settings-db').classList.add('active'); document.getElementById('menu-settings-toggle').classList.add('active'); }
-    if (viewName === 'about') { document.getElementById('menu-about').classList.add('active'); document.getElementById('menu-settings-toggle').classList.add('active'); document.getElementById('settings-submenu').classList.add('open'); }
-    if (viewName === 'changelog') { document.getElementById('menu-changelog').classList.add('active'); document.getElementById('menu-settings-toggle').classList.add('active'); document.getElementById('settings-submenu').classList.add('open'); renderChangelog(); }
+    if (viewName === 'changelog') renderChangelog();
 
     document.querySelectorAll('.view-section').forEach(el => el.classList.remove('active'));
     document.getElementById(`view-${viewName}`).classList.add('active');
+    document.getElementById('main-content').scrollTop = 0;
 };
 document.querySelector('.menu-item').classList.add('active');
 
-const closeBtns = document.querySelectorAll(".close-modal");
-closeBtns.forEach(btn => btn.onclick = () => {
-    document.getElementById("modal-sist-uke").style.display = "none";
-    document.getElementById("modal-import").style.display = "none";
-    document.getElementById("modal-fag").style.display = "none";
-    const mNull = document.getElementById("modal-nullstill");
-    if (mNull) mNull.style.display = "none";
-    const mPdf = document.getElementById("modal-pdf-export");
-    if (mPdf) mPdf.style.display = "none";
-    const mWhatsNew = document.getElementById("modal-whats-new");
-    if (mWhatsNew) mWhatsNew.style.display = "none";
-    const mKoll = document.getElementById("modal-periode-kollisjon");
-    if (mKoll) mKoll.style.display = "none";
-    const mUker = document.getElementById("modal-periode-uker");
-    if (mUker) mUker.style.display = "none";
-    const mFrakobling = document.getElementById("modal-periode-frakobling");
-    if (mFrakobling) mFrakobling.style.display = "none";
-});
-window.onclick = (e) => { if (e.target.classList.contains('modal')) e.target.style.display = "none"; };
+document.querySelectorAll('.close-modal').forEach(btn => btn.onclick = () => { btn.closest('.modal').style.display = 'none'; });
+// mousedown, ikke click: ellers lukkes dialogen når man markerer tekst og slipper musa utenfor.
+window.addEventListener('mousedown', (e) => { if (e.target.classList.contains('modal')) e.target.style.display = "none"; });
 
+function harInnhold(p) {
+    return !!p && !!((p.tema || '').trim() || tekstUtenMal(p.aktivitet) || tekstUtenMal(p.arbeidskrav));
+}
+
+// Teksten i et felt uten de fete dagsoverskriftene, som kommer fra malen.
+function tekstUtenMal(html) {
+    if (!html) return '';
+    const dok = new DOMParser().parseFromString(html, 'text/html');
+    if (dok.querySelector('img, .ql-formula')) return 'bilde';
+    dok.querySelectorAll('strong').forEach(e => e.remove());
+    return dok.body.textContent.replace(/\u00a0/g, ' ').trim();
+}
+
+let planIModal = null;
 function visModalMedPlan(data) {
     const container = document.getElementById('prev-week-content');
-    document.getElementById("modal-sist-uke").style.display = "block";
-    const fagName = (data && data.fag) || document.getElementById('fag-select')?.value || document.getElementById('tidslinje-fag')?.value;
-    const fagObj = currentFagData.find(f => f.navn === fagName);
-    const sprak = fagObj ? fagObj.sprak || "Bokmål" : "Bokmål";
-    const cfg = SPRAK_CONFIG[sprak] || SPRAK_CONFIG["Bokmål"];
-
-    if (data && (data.tema || data.aktivitet || data.arbeidskrav)) {
-        document.getElementById('prev-week-num').textContent = data.uke || data.visningsUke;
-        container.innerHTML = `<div class="prev-week-grid"><div class="prev-col"><div class="prev-header" style="color:#faa61a;border-color:#faa61a;">${cfg.previewHeaders.topic}</div><div class="prev-content">${data.tema || '-'}</div></div><div class="prev-col"><div class="prev-header" style="color:#3ba55c;border-color:#3ba55c;">${cfg.previewHeaders.activities}</div><div class="prev-content">${data.aktivitet || '-'}</div></div><div class="prev-col"><div class="prev-header" style="color:#e67e22;border-color:#e67e22;">${cfg.previewHeaders.homework}</div><div class="prev-content">${data.arbeidskrav || '-'}</div></div></div>`;
-    } else {
-        document.getElementById('prev-week-num').textContent = data?.visningsUke || "Ingen data";
-        container.innerHTML = "<p style='color: white; padding: 20px;'>Fant ingen plan fra forrige undervisningsuke.</p>";
-    }
+    const brukBtn = document.getElementById('bruk-plan-btn');
+    planIModal = harInnhold(data) ? data : null;
+    document.getElementById('prev-week-num').textContent = data ? (data.uke || data.visningsUke) : '–';
+    container.innerHTML = planIModal ? buildCardHtml(data) : '<p class="info-tekst">Fant ingen tidligere plan i dette faget.</p>';
+    brukBtn.style.display = planIModal ? '' : 'none';
+    brukBtn.lastElementChild.textContent = `Kopier inn i uke ${document.getElementById('uke-input').value}`;
+    document.getElementById("modal-sist-uke").style.display = 'grid';
 }
+
+// Kopierer en gammel plan inn i uka som er valgt i Planlegger. Spør først hvis uka har innhold.
+async function brukPlan(plan) {
+    if (!await lagreUtestaende()) return;
+    const select = document.getElementById('fag-select');
+    const fag = [...select.options].some(o => o.value === plan.fag) ? plan.fag : select.value;
+    if (!fag) return showToast('Legg til et fag først', true);
+    const uke = Number(document.getElementById('uke-input').value), ar = Number(document.getElementById('aar-input').value);
+    try {
+        const finnes = await invokeCommand('hent_plan', { uke, ar, fag });
+        if (harInnhold(finnes) && !await spor({ tittel: `Erstatte planen i uke ${uke}?`, tekst: `${fag} har allerede en plan denne uken.`, ok: 'Erstatt', farlig: true })) return;
+        const ny = { uke, ar, fag, tema: plan.tema || '', aktivitet: plan.aktivitet || '', arbeidskrav: plan.arbeidskrav || '' };
+        await lagreUke(ny);
+    } catch (e) {
+        console.error(e);
+        return showToast('Kunne ikke kopiere planen', true);
+    }
+    document.getElementById('modal-sist-uke').style.display = 'none';
+    select.value = fag;
+    settInnstilling('sist_fag', fag);
+    await switchView('editor');
+    showToast(`Planen er kopiert til uke ${uke}`);
+}
+document.getElementById('bruk-plan-btn').addEventListener('click', () => { if (planIModal) brukPlan(planIModal); });
 
 document.getElementById('sist-uke-btn').addEventListener('click', async () => {
     try {
         const uke = document.getElementById('uke-input').value; const aar = document.getElementById('aar-input').value; const fag = document.getElementById('fag-select').value;
         const data = await invokeCommand('hent_forrige_plan', { uke: Number(uke), ar: Number(aar), fag: fag });
         visModalMedPlan(data);
-    } catch (e) { }
+    } catch (e) { showToast('Kunne ikke hente forrige plan', true); }
 });
 
 function updateEditorLanguageUI(cfg) {
@@ -655,88 +1013,179 @@ function updateEditorLanguageUI(cfg) {
     if (headerKrav) headerKrav.textContent = cfg.editorHeaders.homework;
     if (temaInput) temaInput.placeholder = cfg.editorHeaders.topicPlaceholder;
 
-    const wk = parseInt(document.getElementById('uke-input')?.value);
-    const realNextWeek = getRealWeek() + 1;
-    const realNextWeekFixed = realNextWeek > 53 ? 1 : realNextWeek;
-    const ukeLabel = document.getElementById('uke-label');
-    if (ukeLabel) {
-        if (wk === realNextWeekFixed) ukeLabel.textContent = cfg.editorHeaders.nextWeek;
-        else if (wk === getRealWeek()) ukeLabel.textContent = cfg.editorHeaders.thisWeek;
-        else ukeLabel.textContent = "";
-    }
+    visUkestatus('editor', cfg);
 }
 
-async function navigateWeek(delta) {
-    if (autoSaveTimer || isEditorDirty) {
-        if (autoSaveTimer) clearTimeout(autoSaveTimer);
-        autoSaveTimer = null;
-        if (activeEditorFag) await utførLagring(false);
-    }
-    let currentWeek = parseInt(document.getElementById('uke-input').value) || getRealWeek();
-    let currentYear = parseInt(document.getElementById('aar-input').value) || new Date().getFullYear();
-    
-    let newWeek = currentWeek + delta;
-    let newYear = currentYear;
-
-    if (newWeek < 1) {
-        newWeek = 52;
-        newYear -= 1;
-    } else if (newWeek > 52) {
-        newWeek = 1;
-        newYear += 1;
-    }
-
-    document.getElementById('aar-input').value = newYear;
-    document.getElementById('uke-input').value = newWeek;
-    document.getElementById('uke-display').textContent = newWeek;
-
-    loadPlan();
+// Linja under ukenummeret: «Denne uken» eller «Neste uke», datoene, og lenken tilbake når man er lenger unna.
+function visUkestatus(hvor, cfg) {
+    const v = UKEVELGERE[hvor];
+    const { uke, aar } = v.hent();
+    const naa = isoUke(), neste = flyttUke(naa.uke, naa.aar, 1);
+    const erNaa = uke === naa.uke && aar === naa.aar, erNeste = uke === neste.uke && aar === neste.aar;
+    const merke = v.rot.querySelector('.uke-merke');
+    merke.textContent = erNaa ? cfg.editorHeaders.thisWeek : erNeste ? cfg.editorHeaders.nextWeek : '';
+    merke.classList.toggle('neste', erNeste);
+    v.rot.querySelector('.uke-dato').textContent = ukeDatoer(uke, aar);
+    v.rot.querySelector('.uke-naa').style.display = erNaa || erNeste ? 'none' : '';
 }
 
-async function updateWeekDisplay(newWeek) {
-    if (autoSaveTimer || isEditorDirty) {
-        if (autoSaveTimer) clearTimeout(autoSaveTimer);
-        autoSaveTimer = null;
-        if (activeEditorFag) await utførLagring(false);
-    }
-    if (newWeek < 1) newWeek = 52; 
-    if (newWeek > 53) newWeek = 1;
-    document.getElementById('uke-input').value = newWeek; 
-    document.getElementById('uke-display').textContent = newWeek;
-
-    loadPlan();
+async function settUke(uke, aar) {
+    document.getElementById('aar-input').value = aar;
+    document.getElementById('uke-input').value = uke;
+    document.getElementById('uke-display').textContent = uke;
+    await loadPlan();
 }
 
-function getRealWeek() {
-    const d = new Date(); d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7));
-    return Math.ceil((((d - new Date(Date.UTC(d.getUTCFullYear(), 0, 1))) / 86400000) + 1) / 7);
+function lesUke(prefiks) {
+    const naa = isoUke();
+    return {
+        uke: parseInt(document.getElementById(prefiks + 'uke-input').value) || naa.uke,
+        aar: parseInt(document.getElementById(prefiks + 'aar-input').value) || naa.aar
+    };
 }
-document.getElementById('prev-week-nav').addEventListener('click', () => navigateWeek(-1));
-document.getElementById('next-week-nav').addEventListener('click', () => navigateWeek(1));
+
+// Ukevelgeren er den samme i Planlegger og Visning.
+const UKEVELGERE = {
+    editor: { rot: document.getElementById('editor-uke'), hent: () => lesUke(''), sett: settUke, fag: () => [document.getElementById('fag-select').value] },
+    preview: { rot: document.getElementById('preview-uke'), hent: () => lesUke('preview-'), sett: settVisningUke, fag: () => fagIVisning() }
+};
+
+function klargjorUkevelger(v) {
+    const { rot } = v;
+    const liste = rot.querySelector('.uke-liste'), felt = rot.querySelector('.uke-tall'), feil = rot.querySelector('.uke-feil');
+    const bla = delta => { const n = v.hent(), m = flyttUke(n.uke, n.aar, delta); v.sett(m.uke, m.aar); };
+    const [forrige, neste] = rot.querySelectorAll(':scope > .btn-ikon');
+    forrige.addEventListener('click', () => bla(-1));
+    neste.addEventListener('click', () => bla(1));
+    rot.querySelector('.uke-naa').addEventListener('click', () => { const n = isoUke(); v.sett(n.uke, n.aar); });
+
+    const velg = (uke, aar) => { lukkNedtrekk(); v.sett(uke, aar); rot.querySelector('.ukeknapp').focus(); };
+    const rullTil = knapp => { liste.scrollTop = knapp.offsetTop - liste.clientHeight / 2 + knapp.offsetHeight / 2; };
+    const finn = uke => liste.querySelector(`[data-uke="${uke}"]`);
+
+    rot.querySelector('.ukev').addEventListener('apnet', async () => {
+        const valgt = v.hent(), naa = isoUke(), nesteUke = flyttUke(naa.uke, naa.aar, 1);
+        // Skoleåret den valgte uka ligger i: uke 31 til uke 30 året etter.
+        const start = valgt.uke >= 31 ? valgt.aar : valgt.aar - 1;
+        const uker = [];
+        for (let u = 31; u <= ukerIAar(start); u++) uker.push([u, start]);
+        for (let u = 1; u <= 30; u++) uker.push([u, start + 1]);
+        liste.innerHTML = '';
+        uker.forEach(([uke, aar]) => {
+            const er = x => x.uke === uke && x.aar === aar;
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.dataset.uke = uke;
+            b.dataset.aar = aar;
+            if (er(valgt)) { b.className = 'valgt'; b.setAttribute('aria-current', 'true'); }
+            b.innerHTML = `<b>Uke ${uke}</b><span>${ukeDatoer(uke, aar)}</span><small class="${er(naa) || er(nesteUke) ? 'neste' : ''}">${er(naa) ? 'Denne uken' : er(nesteUke) ? 'Neste uke' : ''}</small>`;
+            b.onclick = () => velg(uke, aar);
+            liste.appendChild(b);
+        });
+        felt.value = '';
+        felt.placeholder = valgt.uke;
+        feil.textContent = '';
+        rullTil(finn(valgt.uke));
+        felt.focus({ preventScroll: true });
+        // Merk ukene som har innhold. Kommer etterpå, så lista åpner med en gang.
+        try {
+            const planer = (await Promise.all(v.fag().filter(Boolean).map(f => invokeCommand('sok_planer', { fag: f, q: '' })))).flat();
+            planer.forEach(p => {
+                if (!harInnhold(p)) return;
+                const b = liste.querySelector(`[data-uke="${p.uke}"][data-aar="${p.år}"] small`);
+                if (b && !b.textContent) b.textContent = 'Har plan';
+            });
+        } catch (e) { /* merkene er ikke kritiske */ }
+    });
+    felt.addEventListener('input', () => {
+        feil.textContent = '';
+        liste.querySelector('.treff')?.classList.remove('treff');
+        const b = finn(parseInt(felt.value));
+        if (b) { b.classList.add('treff'); rullTil(b); }
+    });
+    rot.querySelector('.uke-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (!felt.value.trim()) return lukkNedtrekk();
+        const b = finn(parseInt(felt.value));
+        if (b) return velg(Number(b.dataset.uke), Number(b.dataset.aar));
+        feil.textContent = `Uke ${felt.value.trim()} finnes ikke i dette skoleåret.`;
+        felt.select();
+    });
+}
+Object.values(UKEVELGERE).forEach(klargjorUkevelger);
+
+// Fanene tegnes fra den skjulte <select>-en, som fortsatt er fasit for valgt fag.
+function tegnFaner(id, select, valgt, velg, foerst = []) {
+    const rot = document.getElementById(id);
+    rot.innerHTML = '';
+    [...foerst, ...[...select.options].map(o => [o.value, o.textContent])].forEach(([verdi, tekst]) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'fane' + (verdi === valgt ? ' valgt' : '');
+        b.setAttribute('aria-pressed', verdi === valgt);
+        b.textContent = b.title = tekst;
+        b.onclick = () => velg(verdi);
+        rot.appendChild(b);
+    });
+}
+
+function tegnEditorFaner() {
+    const select = document.getElementById('fag-select');
+    tegnFaner('editor-faner', select, select.value, navn => {
+        if (navn === select.value) return;
+        select.value = navn;
+        select.dispatchEvent(new Event('change'));
+    });
+    const tom = select.options.length === 0;
+    const ny = document.getElementById('ny-fag-fane');
+    ny.innerHTML = ikon('plus') + (tom ? 'Legg til ditt første fag' : '');
+    ny.className = tom ? 'btn btn-primary' : 'btn btn-ikon';
+}
 
 async function loadSubjects() {
-    try {
-        currentFagData = await invokeCommand('hent_fag');
+    currentFagData = await invokeCommand('hent_fag');
+    const filteredFag = currentFagData.filter(f => f.skoleaar === currentSchoolYear);
 
-        const filteredFag = currentFagData.filter(f => f.skoleaar === currentSchoolYear);
+    // Ved oppstart er lista tom: start på faget som sist var i bruk.
+    const select = document.getElementById('fag-select');
+    const currentSelection = select.value || innstillinger['sist_fag'] || '';
+    select.innerHTML = '';
+    filteredFag.forEach(fag => { const opt = document.createElement('option'); opt.value = fag.navn; opt.textContent = fag.navn; select.appendChild(opt); });
 
-        // Ved oppstart er lista tom: start på faget som sist var i bruk.
-        const select = document.getElementById('fag-select'); const currentSelection = select.value || innstillinger['sist_fag'] || '';
-        select.innerHTML = '';
-        filteredFag.forEach(fag => { const opt = document.createElement('option'); opt.value = fag.navn; opt.textContent = fag.navn; select.appendChild(opt); });
+    if (filteredFag.some(f => f.navn === currentSelection)) select.value = currentSelection;
+    else select.value = filteredFag.length > 0 ? filteredFag[0].navn : '';
 
-        if (currentSelection && filteredFag.some(f => f.navn === currentSelection)) select.value = currentSelection;
-        else if (filteredFag.length > 0) select.value = filteredFag[0].navn;
-        else select.value = "";
-
-        loadPlan();
-        if (document.getElementById('export-fag-select')) loadExportDropdown();
-        if (document.getElementById('pdf-fag-select')) loadPdfDropdown();
-    } catch (e) { throw e; }
+    loadPlan();
+    loadExportDropdown();
+    loadPdfDropdown();
 }
 
+// Leser endringene Quill ennå ikke har meldt fra om, så innhold som lastes inn ikke regnes som skriving.
+function ferdigLastet(...quiller) {
+    quiller.forEach(q => q.update('silent'));
+    isLoadingData = false;
+    isEditorDirty = false;
+}
+
+// Uten et fag og en uke å lagre til skal man ikke kunne skrive: teksten ville blitt borte.
+function sperrFelter(sperret) { document.getElementById('editor-grid-enkel').inert = sperret; }
+
+// Viser planen for valgt fag og uke. Lagrer først det som står i feltene fra før.
 async function loadPlan() {
+    const gjelder = nyKjoring('plan');
+    if (!await lagreUtestaende()) {
+        // Teksten er ikke lagret og må ikke skrives over: gå tilbake til faget og uka den hører til.
+        if (!gjelder()) return;
+        document.getElementById('fag-select').value = activeEditorFag;
+        document.getElementById('uke-input').value = activeEditorUke;
+        document.getElementById('aar-input').value = activeEditorAar;
+        document.getElementById('uke-display').textContent = stabelState ? `${stabelState.fra}–${stabelState.til}` : activeEditorUke;
+        tegnEditorFaner();
+        return;
+    }
+    if (!gjelder()) return;
     isLoadingData = true;
+    tegnEditorFaner();
     const uke = document.getElementById('uke-input').value;
     const aar = document.getElementById('aar-input').value;
     const fagNavn = document.getElementById('fag-select').value;
@@ -746,6 +1195,7 @@ async function loadPlan() {
     const cfg = SPRAK_CONFIG[sprak] || SPRAK_CONFIG["Bokmål"];
 
     updateEditorLanguageUI(cfg);
+    sperrFelter(!fagNavn);
 
     if (!fagNavn) {
         document.getElementById('tema-input').value = "";
@@ -777,119 +1227,100 @@ async function loadPlan() {
 
     try {
         const data = await invokeCommand('hent_plan', { uke: Number(uke), ar: Number(aar), fag: fagNavn });
+        if (!gjelder()) return;
         document.getElementById('tema-input').value = data ? data.tema : '';
 
         if (data && data.aktivitet) quillAkt.root.innerHTML = data.aktivitet;
         else { 
-            quillAkt.setContents([]); 
-            if (fag && fag.dager) {
-                fag.dager.forEach(d => {
-                    const translatedDay = cfg.days[d] || d;
-                    quillAkt.insertText(quillAkt.getLength() - 1, translatedDay + ":", 'bold', true);
-                    quillAkt.insertText(quillAkt.getLength() - 1, "\n\n");
-                });
-            }
+            quillAkt.setContents([]);
+            stabelMalAktivitet(quillAkt, fag, cfg);
         }
 
         if (data && data.arbeidskrav) quillKrav.root.innerHTML = data.arbeidskrav;
         else {
             quillKrav.setContents([]);
-            if (fag && fag.leksedager) {
-                const currentWeek = parseInt(document.getElementById('uke-input').value) || getRealWeek();
-                const nextWeek = currentWeek >= 52 ? 1 : currentWeek + 1;
-
-                const dayOrder = {
-                    "Mandag": 1,
-                    "Tirsdag": 2,
-                    "Onsdag": 3,
-                    "Torsdag": 4,
-                    "Fredag": 5,
-                    "Mandag (neste uke)": 6
-                };
-
-                const sortedDays = [...fag.leksedager].sort((a, b) => (dayOrder[a] || 99) - (dayOrder[b] || 99));
-
-                sortedDays.forEach(d => {
-                    let labelFunc = cfg.homeworkLabels[d];
-                    let label = "";
-                    if (typeof labelFunc === 'function') {
-                        label = labelFunc(nextWeek);
-                    } else if (typeof labelFunc === 'string') {
-                        label = labelFunc;
-                    } else {
-                        label = "Til " + d.toLowerCase() + ":";
-                    }
-                    quillKrav.insertText(quillKrav.getLength() - 1, label, 'bold', true);
-                    quillKrav.insertText(quillKrav.getLength() - 1, "\n\n");
-                });
-            }
+            stabelMalKrav(quillKrav, fag, cfg, Number(uke), Number(aar));
         }
+        ferdigLastet(quillAkt, quillKrav);
         oppdaterPeriodeBanner(null);
         try {
             const periode = await invokeCommand('hent_periode_for_uke', { fag: fagNavn, ar: Number(aar), uke: Number(uke) });
-            oppdaterPeriodeBanner(periode);
+            if (gjelder()) oppdaterPeriodeBanner(periode);
         } catch (e) { /* banner er ikke kritisk */ }
     } catch (e) {
+        if (!gjelder()) return;
+        // Tøm feltene, og ikke la dem lagres: ellers havner forrige ukes tekst på denne uka.
         console.error(e);
-    } finally {
-        setTimeout(() => {
-            isLoadingData = false;
-            isEditorDirty = false;
-        }, 100);
+        document.getElementById('tema-input').value = '';
+        quillAkt.setContents([]);
+        quillKrav.setContents([]);
+        ferdigLastet(quillAkt, quillKrav);
+        activeEditorFag = null;
+        sperrFelter(true);
+        settLagretStatus('feil');
+        showToast('Kunne ikke hente ukeplanen', true);
     }
 }
 
-async function utførLagring(erAutolagring = false) {
-    if (stabelState) return lagreStabelRader(erAutolagring);
-    const targetFag = activeEditorFag || document.getElementById('fag-select')?.value;
-    const targetUke = activeEditorUke || document.getElementById('uke-input')?.value;
-    const targetAar = activeEditorAar || document.getElementById('aar-input')?.value;
-    if (!targetFag) return;
+// Lagringene går én om gangen, i den rekkefølgen de kom. Svarer true når planen er lagret.
+let lagringIGang = Promise.resolve(true);
+function utførLagring(erAutolagring = false) {
+    lagringIGang = lagringIGang.then(() => lagreEditor(erAutolagring));
+    return lagringIGang;
+}
 
+async function lagreEditor(erAutolagring) {
+    if (!activeEditorFag) return true;
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+    // Nullstilles før kallet, så det som skrives mens lagringen pågår også blir lagret.
+    isEditorDirty = false;
     const btn = document.getElementById('lagre-btn');
-    if (!erAutolagring) {
-        if (btn) { btn.textContent = "Lagrer..."; btn.disabled = true; }
-    }
-
+    if (!erAutolagring) { btn.textContent = "Lagrer..."; btn.disabled = true; }
     try {
-        const payload = {
-            uke: Number(targetUke),
-            ar: Number(targetAar),
-            fag: targetFag,
+        if (stabelState) await lagreStabelRader();
+        else await lagreUke({
+            uke: Number(activeEditorUke),
+            ar: Number(activeEditorAar),
+            fag: activeEditorFag,
             tema: document.getElementById('tema-input').value,
-            aktivitet: quillAkt.root.innerHTML,
-            arbeidskrav: quillKrav.root.innerHTML
-        };
-        await invokeCommand('lagre_plan', payload);
-        // Levende kobling: hvis uka er del av en periodeplan, oppdater de andre ukene.
-        try {
-            await invokeCommand('propager_til_periode', {
-                fag: payload.fag,
-                ar: payload.ar,
-                uke: payload.uke,
-                tema: payload.tema,
-                aktivitet: payload.aktivitet,
-                arbeidskrav: payload.arbeidskrav
-            });
-        } catch (e) { console.error('Kunne ikke propagere til periodeplan:', e); }
-        isEditorDirty = false;
-        if (!erAutolagring) {
-            showToast('Ukeplan lagret');
-        }
-        if (autoSaveTimer) {
-            clearTimeout(autoSaveTimer);
-            autoSaveTimer = null;
-        }
+            aktivitet: feltHtml(quillAkt),
+            arbeidskrav: feltHtml(quillKrav)
+        });
+        lagringFeilet = false;
+        if (!isEditorDirty) settLagretStatus('ok');
+        if (!erAutolagring) showToast(stabelState ? 'Periodeplan lagret' : 'Ukeplan lagret');
+        return true;
     } catch (e) {
-        showToast('Feil ved lagring', true);
+        console.error(e);
+        isEditorDirty = true;
+        settLagretStatus('feil');
+        if (!erAutolagring || !lagringFeilet) showToast('Fikk ikke lagret. Prøver igjen om litt.', true);
+        lagringFeilet = true;
+        clearTimeout(autoSaveTimer);
+        autoSaveTimer = setTimeout(() => utførLagring(true), 5000);
+        return false;
     } finally {
-        if (!erAutolagring && btn) {
-            btn.innerHTML = '<i class="fas fa-save"></i> Lagre';
+        if (!erAutolagring) {
+            btn.innerHTML = ikon('save') + 'Lagre';
             btn.disabled = false;
         }
     }
 }
+
+// Er uka del av en periodeplan med felles boks, får de andre ukene samme innhold.
+async function lagreUke(plan) {
+    await invokeCommand('lagre_plan', plan);
+    try {
+        await invokeCommand('propager_til_periode', plan);
+    } catch (e) { console.error('Kunne ikke oppdatere de andre ukene i periodeplanen:', e); }
+}
 document.getElementById('lagre-btn').addEventListener('click', () => utførLagring(false));
+document.addEventListener('keydown', (e) => {
+    if (e.key.toLowerCase() !== 's' || !(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    if (activeEditorFag) utførLagring(false);
+});
 
 window.openNullstillModal = function() {
     const fagNavn = document.getElementById('fag-select').value;
@@ -898,23 +1329,23 @@ window.openNullstillModal = function() {
     if (!fagNavn) return;
 
     const undertittel = document.getElementById('nullstill-modal-undertittel');
-    if (undertittel) {
-        undertittel.textContent = `Dette vil fjerne alt innhold du har skrevet for "${fagNavn}" i uke ${uke} (${aar}) og tilbakestille til standard mal.`;
-    }
+    undertittel.textContent = `Dette vil fjerne alt innhold du har skrevet for "${fagNavn}" i uke ${uke} (${aar}) og tilbakestille til standard mal.`;
     const modal = document.getElementById('modal-nullstill');
-    if (modal) modal.style.display = 'block';
+    modal.style.display = 'grid';
 };
 
 window.bekreftNullstillUke = async function() {
     const modal = document.getElementById('modal-nullstill');
-    if (modal) modal.style.display = 'none';
+    modal.style.display = 'none';
 
     const fagNavn = document.getElementById('fag-select').value;
     const uke = document.getElementById('uke-input').value;
     const aar = document.getElementById('aar-input').value;
     if (!fagNavn) return;
 
-    if (autoSaveTimer) clearTimeout(autoSaveTimer);
+    await lagringIGang;
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
     isLoadingData = true;
 
     const fag = currentFagData.find(f => f.navn === fagNavn);
@@ -923,77 +1354,36 @@ window.bekreftNullstillUke = async function() {
 
     document.getElementById('tema-input').value = "";
     quillAkt.setContents([]);
-    if (fag && fag.dager) {
-        fag.dager.forEach(d => {
-            const translatedDay = cfg.days[d] || d;
-            quillAkt.insertText(quillAkt.getLength() - 1, translatedDay + ":", 'bold', true);
-            quillAkt.insertText(quillAkt.getLength() - 1, "\n\n");
-        });
-    }
+    stabelMalAktivitet(quillAkt, fag, cfg);
 
     quillKrav.setContents([]);
-    if (fag && fag.leksedager) {
-        const currentWeek = parseInt(uke) || getRealWeek();
-        const nextWeek = currentWeek >= 52 ? 1 : currentWeek + 1;
+    stabelMalKrav(quillKrav, fag, cfg, Number(uke), Number(aar));
 
-        const dayOrder = {
-            "Mandag": 1,
-            "Tirsdag": 2,
-            "Onsdag": 3,
-            "Torsdag": 4,
-            "Fredag": 5,
-            "Mandag (neste uke)": 6
-        };
-
-        const sortedDays = [...fag.leksedager].sort((a, b) => (dayOrder[a] || 99) - (dayOrder[b] || 99));
-
-        sortedDays.forEach(d => {
-            let labelFunc = cfg.homeworkLabels[d];
-            let label = "";
-            if (typeof labelFunc === 'function') {
-                label = labelFunc(nextWeek);
-            } else if (typeof labelFunc === 'string') {
-                label = labelFunc;
-            } else {
-                label = "Til " + d.toLowerCase() + ":";
-            }
-            quillKrav.insertText(quillKrav.getLength() - 1, label, 'bold', true);
-            quillKrav.insertText(quillKrav.getLength() - 1, "\n\n");
-        });
-    }
-
-    isLoadingData = false;
-    activeEditorFag = fagNavn;
-    activeEditorUke = uke;
-    activeEditorAar = aar;
-    isEditorDirty = false;
-
-    // Lagre den nullstilte planen umiddelbart i databasen
+    ferdigLastet(quillAkt, quillKrav);
+    // Gjelder bare denne uka, også når den er del av en periodeplan. Derfor ikke lagreUke().
     try {
-        const payload = {
-            uke: Number(uke),
-            ar: Number(aar),
-            fag: fagNavn,
-            tema: "",
-            aktivitet: quillAkt.root.innerHTML,
-            arbeidskrav: quillKrav.root.innerHTML
-        };
-        await invokeCommand('lagre_plan', payload);
+        await invokeCommand('lagre_plan', {
+            uke: Number(uke), ar: Number(aar), fag: fagNavn, tema: '',
+            aktivitet: feltHtml(quillAkt), arbeidskrav: feltHtml(quillKrav)
+        });
+        settLagretStatus('ok');
     } catch (e) {
-        console.error("Feil ved nullstilling:", e);
+        console.error('Feil ved nullstilling:', e);
+        showToast('Kunne ikke nullstille uken', true);
     }
 };
 
-document.getElementById('nullstill-uke-btn')?.addEventListener('click', window.openNullstillModal);
-document.getElementById('nullstill-avbryt-btn')?.addEventListener('click', () => {
+document.getElementById('nullstill-uke-btn').addEventListener('click', window.openNullstillModal);
+document.getElementById('nullstill-avbryt-btn').addEventListener('click', () => {
     const modal = document.getElementById('modal-nullstill');
-    if (modal) modal.style.display = 'none';
+    modal.style.display = 'none';
 });
-document.getElementById('nullstill-bekreft-btn')?.addEventListener('click', window.bekreftNullstillUke);
+document.getElementById('nullstill-bekreft-btn').addEventListener('click', window.bekreftNullstillUke);
 
 function triggerAutoSave() {
     if (isLoadingData) return;
     isEditorDirty = true;
+    settLagretStatus('venter');
     clearTimeout(autoSaveTimer);
     autoSaveTimer = setTimeout(() => {
         utførLagring(true);
@@ -1003,28 +1393,21 @@ document.getElementById('tema-input').addEventListener('input', triggerAutoSave)
 quillAkt.on('text-change', (delta, oldDelta, source) => { if (source === 'user') triggerAutoSave(); });
 quillKrav.on('text-change', (delta, oldDelta, source) => { if (source === 'user') triggerAutoSave(); });
 
-document.getElementById('fag-select').addEventListener('change', async () => {
+document.getElementById('fag-select').addEventListener('change', () => {
     settInnstilling('sist_fag', document.getElementById('fag-select').value);
-    if (autoSaveTimer || isEditorDirty) {
-        if (autoSaveTimer) clearTimeout(autoSaveTimer);
-        autoSaveTimer = null;
-        if (activeEditorFag) {
-            await utførLagring(false);
-        }
-    }
     loadPlan();
 });
 
 document.getElementById('share-btn').addEventListener('click', () => {
     try {
-        const payload = { tema: document.getElementById('tema-input').value, aktivitet: quillAkt.root.innerHTML, arbeidskrav: quillKrav.root.innerHTML };
+        const payload = { tema: document.getElementById('tema-input').value, aktivitet: feltHtml(quillAkt), arbeidskrav: feltHtml(quillKrav) };
         const code = "UPLAN::" + utf8ToBase64(JSON.stringify(payload));
         navigator.clipboard.writeText(code).then(() => { showToast('Delingskode kopiert'); }).catch(() => { showToast('Kunne ikke kopiere', true); });
     } catch (e) {
         showToast('Feil ved deling', true);
     }
 });
-document.getElementById('import-modal-btn').addEventListener('click', () => { document.getElementById('import-textarea').value = ""; document.getElementById('modal-import').style.display = "block"; });
+document.getElementById('import-modal-btn').addEventListener('click', () => { document.getElementById('import-textarea').value = ""; document.getElementById('import-error-msg').textContent = ""; document.getElementById('modal-import').style.display = 'grid'; });
 document.getElementById('confirm-import-btn').addEventListener('click', () => {
     try {
         const raw = document.getElementById('import-textarea').value.trim().replace("UPLAN::", ""); 
@@ -1041,19 +1424,19 @@ async function loadExportDropdown() {
 }
 document.getElementById('do-export-fag-btn').addEventListener('click', async () => {
     const fag = document.getElementById('export-fag-select').value; const status = document.getElementById('export-status'); if (!fag) return;
-    try { const data = await invokeCommand('eksporter_fag', { navn: fag }); status.textContent = `Lagret: ${data.filename} ✅`; status.style.color = "#43b581"; } catch (e) { status.textContent = "Eksport feilet: " + e; status.style.color = "#e74c3c"; }
+    try { const data = await invokeCommand('eksporter_fag', { navn: fag }); status.textContent = `Lagret: ${data.filename}`; status.className = 'status status-ok'; } catch (e) { status.textContent = "Eksport feilet: " + e; status.className = 'status status-feil'; }
 });
 document.getElementById('open-export-folder-btn').addEventListener('click', async () => { await invokeCommand('open_export_folder'); });
 document.getElementById('import-json-input').addEventListener('change', async (e) => {
     const file = e.target.files[0]; const status = document.getElementById('import-status'); if (!file) return;
-    status.textContent = "Leser fil..."; status.style.color = "#ccc";
+    status.textContent = "Leser fil..."; status.className = 'status';
     const reader = new FileReader();
     reader.onload = async (evt) => {
         try {
             const jsonData = JSON.parse(evt.target.result);
             if (!jsonData.meta.skoleaar) jsonData.meta.skoleaar = currentSchoolYear;
-            status.textContent = "Importerer..."; const result = await invokeCommand('importer_fag', { meta: jsonData.meta, planer: jsonData.planer }); status.textContent = `Suksess! Fag: ${result.nyttNavn} (${result.antallPlaner} planer)`; status.style.color = "#43b581"; await loadSubjects();
-        } catch (err) { status.textContent = "Feil: " + (err.message || err); status.style.color = "#e74c3c"; }
+            status.textContent = "Importerer..."; const result = await invokeCommand('importer_fag', { meta: jsonData.meta, planer: jsonData.planer }); status.textContent = `Suksess! Fag: ${result.nyttNavn} (${result.antallPlaner} planer)`; status.className = 'status status-ok'; await loadSubjects();
+        } catch (err) { status.textContent = "Feil: " + (err.message || err); status.className = 'status status-feil'; }
         e.target.value = '';
     };
     reader.readAsText(file);
@@ -1063,9 +1446,9 @@ async function loadPdfDropdown() {
     const select = document.getElementById('pdf-fag-select'); select.innerHTML = '';
     currentFagData.forEach(fag => { const opt = document.createElement('option'); opt.value = fag.navn; opt.textContent = `${fag.navn} (${fag.skoleaar})`; select.appendChild(opt); });
     // Start på faget som er åpent i Planlegger, med periodeplanens uker hvis den har egne bokser.
-    const aktivtFag = document.getElementById('fag-select')?.value;
+    const aktivtFag = document.getElementById('fag-select').value;
     if (aktivtFag && currentFagData.some(f => f.navn === aktivtFag)) select.value = aktivtFag;
-    document.getElementById('pdf-aar').value = new Date().getFullYear();
+    document.getElementById('pdf-aar').value = lesUke('').aar;
     oppdaterPdfUker();
 }
 
@@ -1077,7 +1460,7 @@ function oppdaterPdfUker() {
     document.getElementById('pdf-start').value = lagret ? lagret.fra : uke;
     document.getElementById('pdf-slutt').value = lagret ? lagret.til : uke + 4;
 }
-document.getElementById('pdf-fag-select')?.addEventListener('change', oppdaterPdfUker);
+document.getElementById('pdf-fag-select').addEventListener('change', oppdaterPdfUker);
 
 window.genererPDF = async function () {
     const fag = document.getElementById('pdf-fag-select').value;
@@ -1085,13 +1468,12 @@ window.genererPDF = async function () {
     const start = document.getElementById('pdf-start').value;
     const slutt = document.getElementById('pdf-slutt').value;
     const printArea = document.getElementById('print-area');
-    if (!fag) return alert("Velg et fag");
+    if (!fag) return showToast('Velg et fag', true);
 
     try {
         // Stigende rekkefølge, og uker med delt innhold (periodeplan) skrives ut som én boks med intervallet.
         const bokser = await hentStabelBokser(fag, Number(aar), Number(start), Number(slutt));
-        printArea.innerHTML = "";
-        const tittel = document.createElement('h1'); tittel.textContent = `${fag} (${aar})`; tittel.style.textAlign = 'center'; tittel.style.marginBottom = '30px'; printArea.appendChild(tittel);
+        printArea.innerHTML = pdfToppHtml(`${fag}, uke ${start}–${slutt}`, pdfDatoer(Number(start), Number(slutt), Number(aar)));
         if (bokser.length === 0) { printArea.innerHTML += "<p style='text-align:center'>Ingen planer funnet.</p>"; }
         else {
             bokser.forEach((p, i) => {
@@ -1105,17 +1487,17 @@ window.genererPDF = async function () {
             });
         }
         setTimeout(() => { window.print(); }, 500);
-    } catch (e) { alert("Feil ved generering av PDF"); }
+    } catch (e) { showToast('Kunne ikke lage PDF-en', true); }
 };
 
 function createDaySelector(c, s, k, isHomework = false, currentSprak = "Bokmål") {
     const el = document.getElementById(c);
-    if (!el) return;
     el.innerHTML = '';
     const cfg = SPRAK_CONFIG[currentSprak] || SPRAK_CONFIG["Bokmål"];
     const days = isHomework ? lekseDagerListe : undervisningsDagerListe;
     days.forEach(d => {
-        const x = document.createElement('div');
+        const x = document.createElement('button');
+        x.type = 'button';
         x.className = `day-toggle ${s.includes(d) ? k : ''}`;
         x.dataset.canonical = d;
         x.textContent = cfg.days[d] || d;
@@ -1125,13 +1507,12 @@ function createDaySelector(c, s, k, isHomework = false, currentSprak = "Bokmål"
 }
 function getSelectedDays(c, k) { 
     const el = document.getElementById(c); 
-    if (!el) return [];
     const s = []; 
     el.querySelectorAll(`.${k}`).forEach(x => s.push(x.dataset.canonical || x.textContent)); 
     return s;
 }
 
-document.getElementById('setting-fag-sprak')?.addEventListener('change', (e) => {
+document.getElementById('setting-fag-sprak').addEventListener('change', (e) => {
     const sprak = e.target.value;
     const selectedUndervisning = getSelectedDays('undervisning-selector', 'selected');
     const selectedHomework = getSelectedDays('lekse-selector', 'selected-homework');
@@ -1140,78 +1521,48 @@ document.getElementById('setting-fag-sprak')?.addEventListener('change', (e) => 
 });
 
 window.openAddFagModal = function () {
-    document.getElementById('modal-fag-title').innerHTML = '<i class="fas fa-plus-circle" style="color:#6366f1; margin-right:8px;"></i>Legg til nytt fag';
+    document.getElementById('modal-fag-title').textContent = 'Legg til fag';
     document.getElementById('setting-fag-navn').value = '';
     const sprakSel = document.getElementById('setting-fag-sprak');
-    if (sprakSel) sprakSel.value = 'Bokmål';
+    sprakSel.value = 'Bokmål';
     createDaySelector('undervisning-selector', [], 'selected', false, 'Bokmål');
     createDaySelector('lekse-selector', [], 'selected-homework', true, 'Bokmål');
-    document.getElementById('save-subject-btn').innerHTML = '<i class="fas fa-save"></i> Lagre fag';
+    document.getElementById('save-subject-btn').textContent = 'Lagre fag';
     document.getElementById('slett-fag-btn').style.display = 'none';
     document.getElementById('rename-fag-btn').style.display = 'none';
     document.getElementById('settings-status').textContent = '';
-    document.getElementById('modal-fag').style.display = 'block';
+    document.getElementById('modal-fag').style.display = 'grid';
 };
+
+// Ukedagene på faste plasser, med de valgte uthevet, så fagene kan sammenlignes nedover i «Mine fag».
+function dagRute(navn, valgte) {
+    const dager = valgte || [];
+    const ruter = ['Mandag', 'Tirsdag', 'Onsdag', 'Torsdag', 'Fredag'].map(d => `<span class="${dager.includes(d) ? 'valgt' : ''}">${d.slice(0, 2)}</span>`);
+    if (dager.includes('Mandag (neste uke)')) ruter.push('<span class="valgt">Neste ma</span>');
+    return `<div class="dagrute" role="img" aria-label="${navn}: ${escHtml(dager.join(', ') || 'ingen dager valgt')}">${ruter.join('')}</div>`;
+}
 
 async function loadSettings() {
     await loadSubjects();
     const container = document.getElementById('fag-cards-container');
-    if (!container) return;
     container.innerHTML = '';
+    document.getElementById('fag-skoleaar').textContent = currentSchoolYear;
     const filtered = currentFagData.filter(f => f.skoleaar === currentSchoolYear);
 
     if (filtered.length === 0) {
-        container.innerHTML = `
-            <div style="grid-column: 1 / -1; background: rgba(30, 41, 59, 0.5); padding: 40px; text-align: center; border-radius: 12px; border: 1px dashed rgba(255,255,255,0.15);" class="glass-panel">
-                <i class="fas fa-book-open" style="font-size: 36px; color: #64748b; margin-bottom: 15px; display: block;"></i>
-                <h3 style="color: white; margin-bottom: 8px;">Ingen fag registrert ennå</h3>
-                <p style="color: #94a3b8; font-size: 13px; margin-bottom: 20px;">Klikk på knappen under for å opprette ditt første fag.</p>
-                <button class="btn btn-primary" onclick="openAddFagModal()"><i class="fas fa-plus-circle"></i> Legg til fag</button>
-            </div>
-        `;
+        container.innerHTML = '<div class="tomt"><h3>Ingen fag ennå</h3><p class="mut">Legg til faget og klassen du underviser i, så kan du skrive den første ukeplanen.</p></div>';
         return;
     }
 
+    container.innerHTML = '<div class="fag-rad fag-hode" aria-hidden="true"><span>Fag</span><span>Undervisningsdager</span><span>Arbeidskrav til</span><span>Språk</span></div>';
     filtered.forEach(f => {
-        const card = document.createElement('div');
-        card.className = 'fag-card';
-
         const sprak = f.sprak || 'Bokmål';
-        const cfg = SPRAK_CONFIG[sprak] || SPRAK_CONFIG['Bokmål'];
-
-        const undervisningBadges = f.dager && f.dager.length > 0
-            ? f.dager.map(d => `<span class="fag-badge">${cfg.days[d] || d}</span>`).join('')
-            : '<span style="font-size:12px; color:#64748b; font-style:italic;">Ingen satt</span>';
-
-        const arbeidskravBadges = f.leksedager && f.leksedager.length > 0
-            ? f.leksedager.map(d => `<span class="fag-badge fag-badge-homework">${cfg.days[d] || d}</span>`).join('')
-            : '<span style="font-size:12px; color:#64748b; font-style:italic;">Ingen satt</span>';
-
-        card.innerHTML = `
-            <div class="fag-card-header">
-                <div class="fag-card-title-row">
-                    <i class="fas fa-book fag-card-icon"></i>
-                    <div class="fag-card-title">${f.navn}</div>
-                </div>
-                <div class="fag-card-actions-row">
-                    <span class="fag-badge-lang"><i class="fas fa-globe"></i> ${sprak}</span>
-                    <button class="btn btn-small btn-primary" onclick="editSubject('${f.navn}')">
-                        <i class="fas fa-edit"></i> Rediger
-                    </button>
-                </div>
-            </div>
-            
-            <div class="fag-card-section">
-                <div class="fag-card-label">Undervisningsdager</div>
-                <div class="fag-badge-list">${undervisningBadges}</div>
-            </div>
-            
-            <div class="fag-card-section" style="margin-top:12px;">
-                <div class="fag-card-label" style="color:#f59e0b;">Arbeidskrav-dager</div>
-                <div class="fag-badge-list">${arbeidskravBadges}</div>
-            </div>
-        `;
-        container.appendChild(card);
+        const rad = document.createElement('div');
+        rad.className = 'fag-rad';
+        rad.innerHTML = `<h3>${escHtml(f.navn)}</h3>${dagRute('Undervisning', f.dager)}${dagRute('Arbeidskrav til', f.leksedager)}<span class="mut">${escHtml(sprak)}</span>
+            <button type="button" class="btn">${ikon('pen')}Endre</button>`;
+        rad.querySelector('.btn').onclick = () => editSubject(f.navn);
+        container.appendChild(rad);
     });
 }
 
@@ -1219,19 +1570,19 @@ window.editSubject = function (n) {
     const f = currentFagData.find(x => x.navn === n);
     if (!f) return;
     const sprak = f.sprak || 'Bokmål';
-    document.getElementById('modal-fag-title').innerHTML = `<i class="fas fa-edit" style="color:#6366f1; margin-right:8px;"></i>Rediger ${f.navn}`;
+    document.getElementById('modal-fag-title').textContent = `Endre ${f.navn}`;
     document.getElementById('setting-fag-navn').value = f.navn;
     const sprakSel = document.getElementById('setting-fag-sprak');
-    if (sprakSel) sprakSel.value = sprak;
+    sprakSel.value = sprak;
     createDaySelector('undervisning-selector', f.dager || [], 'selected', false, sprak);
     createDaySelector('lekse-selector', f.leksedager || [], 'selected-homework', true, sprak);
-    document.getElementById('slett-fag-btn').style.display = 'inline-block';
+    document.getElementById('slett-fag-btn').style.display = '';
     document.getElementById('slett-fag-btn').onclick = () => deleteSubject(n);
-    document.getElementById('rename-fag-btn').style.display = 'inline-block';
+    document.getElementById('rename-fag-btn').style.display = '';
     document.getElementById('rename-fag-btn').onclick = () => renameSubject(n);
-    document.getElementById('save-subject-btn').innerHTML = '<i class="fas fa-save"></i> Oppdater fag';
+    document.getElementById('save-subject-btn').textContent = 'Lagre endringer';
     document.getElementById('settings-status').textContent = '';
-    document.getElementById('modal-fag').style.display = 'block';
+    document.getElementById('modal-fag').style.display = 'grid';
 };
 
 document.getElementById('cancel-edit-btn').addEventListener('click', () => {
@@ -1240,8 +1591,8 @@ document.getElementById('cancel-edit-btn').addEventListener('click', () => {
 
 document.getElementById('save-subject-btn').addEventListener('click', async () => {
     const n = document.getElementById('setting-fag-navn').value.trim();
-    if (!n) return alert("Vennligst oppgi fagnavn.");
-    const sprak = document.getElementById('setting-fag-sprak')?.value || 'Bokmål';
+    if (!n) return showToast('Skriv inn navnet på faget', true);
+    const sprak = document.getElementById('setting-fag-sprak').value || 'Bokmål';
     const d = getSelectedDays('undervisning-selector', 'selected');
     const l = getSelectedDays('lekse-selector', 'selected-homework');
     try {
@@ -1249,34 +1600,35 @@ document.getElementById('save-subject-btn').addEventListener('click', async () =
         await loadSettings();
         document.getElementById('modal-fag').style.display = 'none';
     } catch (e) {
-        alert("Feil ved lagring av fag.");
+        showToast('Kunne ikke lagre faget', true);
     }
 });
 
 window.deleteSubject = async function (n) {
-    if (confirm(`Er du sikker på at du vil slette faget "${n}"? Ukeplaner i historikken beholdes, men faget fjernes fra listen.`)) {
+    if (await spor({ tittel: `Slette ${n}?`, tekst: 'Faget fjernes fra listen. Ukeplanene du har skrevet, beholdes i databasen.', ok: 'Slett fag', farlig: true })) {
         try {
             await invokeCommand('slett_fag', { navn: n });
             await loadSettings();
             document.getElementById('modal-fag').style.display = 'none';
-        } catch (e) { }
+        } catch (e) { showToast('Kunne ikke slette faget', true); }
     }
 };
 
 window.renameSubject = async function (oldName) {
-    const newName = prompt("Skriv inn nytt navn på faget:", oldName);
+    const newName = await spor({ tittel: 'Endre navn på faget', ok: 'Endre navn', felt: oldName });
     if (newName && newName !== oldName) {
         try {
             await invokeCommand('endre_navn_fag', { gammeltNavn: oldName, nyttNavn: newName });
             await loadSettings();
             document.getElementById('modal-fag').style.display = 'none';
         } catch (e) {
-            alert(e || "Feil ved endring av navn.");
+            showToast(String(e || 'Kunne ikke endre navnet'), true);
         }
     }
 };
 
-async function loadPreviewDropdown() {
+// Setter Visning til samme fag og uke som Planlegger.
+function synkVisning() {
     const s = document.getElementById('preview-fag-select');
     s.innerHTML = '';
     const filtered = currentFagData.filter(f => f.skoleaar === currentSchoolYear);
@@ -1287,80 +1639,84 @@ async function loadPreviewDropdown() {
         s.appendChild(o);
     });
 
-    const activeFag = document.getElementById('fag-select')?.value;
+    const activeFag = document.getElementById('fag-select').value;
     if (activeFag && filtered.some(f => f.navn === activeFag)) {
         s.value = activeFag;
     } else if (filtered.length > 0) {
         s.value = filtered[0].navn;
     }
 
-    // Sync uke fra planlegger-editoren
-    const editorUke = parseInt(document.getElementById('uke-input')?.value);
-    if (editorUke) {
-        document.getElementById('preview-uke-input').value = editorUke;
-    } else {
-        const nextWeek = getRealWeek() + 1;
-        const nextWeekFixed = nextWeek > 53 ? 1 : nextWeek;
-        document.getElementById('preview-uke-input').value = nextWeekFixed;
-    }
-
-    const toggleAllFag = document.getElementById('toggle-all-fag');
-    const toggleHideHeader = document.getElementById('toggle-hide-header');
-    if (toggleAllFag) {
-        toggleAllFag.checked = localStorage.getItem('ukeplan_previewVisAlleFag') === 'true';
-        if (s) s.disabled = toggleAllFag.checked;
-    }
-    if (toggleHideHeader) {
-        toggleHideHeader.checked = localStorage.getItem('ukeplan_previewSkjulHeader') === 'true';
-    }
-    const toggleHelePerioden = document.getElementById('toggle-hele-perioden');
-    if (toggleHelePerioden) {
-        // På som standard: bare en eksplisitt «false» skrur av.
-        toggleHelePerioden.checked = localStorage.getItem('ukeplan_previewHelePerioden') !== 'false';
-    }
-
-    await renderPreview('preview-container');
+    // Uka følger Planlegger.
+    const { uke, aar } = lesUke('');
+    document.getElementById('preview-uke-input').value = uke;
+    document.getElementById('preview-aar-input').value = aar;
+    lastVisningsvalg();
 }
 
-document.getElementById('toggle-all-fag')?.addEventListener('change', (e) => {
-    const sel = document.getElementById('preview-fag-select');
-    if (sel) sel.disabled = e.target.checked;
-    localStorage.setItem('ukeplan_previewVisAlleFag', e.target.checked);
-    renderPreview('preview-container');
-});
+function lastVisningsvalg() {
+    document.getElementById('toggle-all-fag').checked = localStorage.getItem('ukeplan_previewVisAlleFag') === 'true';
+    document.getElementById('toggle-hide-header').checked = localStorage.getItem('ukeplan_previewSkjulHeader') === 'true';
+    // På som standard: bare en eksplisitt «false» skrur av.
+    document.getElementById('toggle-hele-perioden').checked = localStorage.getItem('ukeplan_previewHelePerioden') !== 'false';
+}
 
-document.getElementById('toggle-hele-perioden')?.addEventListener('change', (e) => {
+async function loadPreviewDropdown() {
+    synkVisning();
+    await renderPreview();
+}
+
+document.getElementById('toggle-hele-perioden').addEventListener('change', (e) => {
     localStorage.setItem('ukeplan_previewHelePerioden', e.target.checked);
-    renderPreview('preview-container');
+    renderPreview();
 });
 
-document.getElementById('toggle-hide-header')?.addEventListener('change', (e) => {
+document.getElementById('toggle-hide-header').addEventListener('change', (e) => {
     localStorage.setItem('ukeplan_previewSkjulHeader', e.target.checked);
-    renderPreview('preview-container');
+    renderPreview();
 });
 
-// Pilene ved siden av ukefeltet i Visning: én uke frem/tilbake (holder seg innenfor 1–53).
-function byttVisningUke(delta) {
-    const input = document.getElementById('preview-uke-input');
-    if (!input) return;
-    const uke = Math.min(53, Math.max(1, (parseInt(input.value) || getRealWeek()) + delta));
-    input.value = uke;
-    renderPreview('preview-container');
+function settVisningUke(uke, aar) {
+    document.getElementById('preview-uke-input').value = uke;
+    document.getElementById('preview-aar-input').value = aar;
+    renderPreview();
 }
-document.getElementById('preview-uke-forrige')?.addEventListener('click', () => byttVisningUke(-1));
-document.getElementById('preview-uke-neste')?.addEventListener('click', () => byttVisningUke(1));
 
-document.getElementById('preview-uke-input')?.addEventListener('input', () => {
-    renderPreview('preview-container');
-});
+const ALLE_FAG = '\u0000alle';
+function velgVisningFag(navn) {
+    const alle = navn === ALLE_FAG;
+    document.getElementById('toggle-all-fag').checked = alle;
+    localStorage.setItem('ukeplan_previewVisAlleFag', alle);
+    if (!alle) document.getElementById('preview-fag-select').value = navn;
+    renderPreview();
+}
 
-document.getElementById('preview-uke-input')?.addEventListener('change', () => {
-    renderPreview('preview-container');
-});
+function fagIVisning() {
+    const s = document.getElementById('preview-fag-select');
+    return document.getElementById('toggle-all-fag').checked ? [...s.options].map(o => o.value) : [s.value];
+}
 
-document.getElementById('preview-fag-select')?.addEventListener('change', () => {
-    renderPreview('preview-container');
-});
+function tegnVisningHode() {
+    const s = document.getElementById('preview-fag-select');
+    const alle = document.getElementById('toggle-all-fag').checked;
+    tegnFaner('preview-faner', s, alle ? ALLE_FAG : s.value, velgVisningFag, [[ALLE_FAG, 'Alle fag']]);
+    document.getElementById('preview-uke-display').textContent = lesUke('preview-').uke;
+    visUkestatus('preview', SPRAK_CONFIG["Bokmål"]);
+}
+
+// Tom uke i Visning: si fra, med snarvei til Planlegger på samme fag og uke.
+function visTomVisning(el, tekst) {
+    el.innerHTML = `<div class="tomt"><h3></h3><button type="button" class="btn btn-primary">${ikon('pen')}Skriv planen</button></div>`;
+    el.querySelector('h3').textContent = tekst;
+    el.querySelector('.btn').onclick = async () => {
+        const { uke, aar } = lesUke('preview-');
+        const fag = document.getElementById('preview-fag-select').value;
+        document.getElementById('uke-input').value = uke;
+        document.getElementById('aar-input').value = aar;
+        document.getElementById('uke-display').textContent = uke;
+        if (fag) document.getElementById('fag-select').value = fag;
+        await switchView('editor');
+    };
+}
 
 /* ---------- Lenker i planer ----------
    Lenker ligger som <a href> i Quill-feltene (aktivitet og arbeidskrav). Et bilde kan ikke klikkes, så på kortet
@@ -1464,22 +1820,22 @@ function buildCardHtml(d, hideHeader = false, cardId = null, opts = {}) {
     const cfg = SPRAK_CONFIG[sprak] || SPRAK_CONFIG["Bokmål"];
     const lenkeReg = opts.lenkeReg || opprettLenkeRegister();
     const visLenkeNr = opts.lenkeNr !== false;
-    const aktivitetHtml = merkLenker(d.aktivitet, lenkeReg, visLenkeNr);
-    const arbeidskravHtml = merkLenker(d.arbeidskrav, lenkeReg, visLenkeNr);
+    const aktivitetHtml = tegnFormler(merkLenker(d.aktivitet, lenkeReg, visLenkeNr));
+    const arbeidskravHtml = tegnFormler(merkLenker(d.arbeidskrav, lenkeReg, visLenkeNr));
 
     const ukeTekst = (d._periode && d._periode.startUke !== d._periode.sluttUke)
         ? `${d._periode.startUke}–${d._periode.sluttUke}`
         : `${d.uke}`;
     const fagTekst = opts.visFag === false ? '' : d.fag;
-    const skygge = opts.utenSkygge ? 'none' : '0 10px 15px -3px rgba(0, 0, 0, 0.1)';
-    const headerHtml = hideHeader ? '' : `<div class="preview-header"><span>${fagTekst}</span><span>${cfg.previewHeaders.weekPrefix} ${ukeTekst}</span></div>`;
+    const headerHtml = hideHeader ? '' : `<div class="preview-header"><span>${escHtml(fagTekst)}</span><span>${cfg.previewHeaders.weekPrefix} ${ukeTekst}</span></div>`;
     const idAttr = cardId ? `id="${cardId}"` : '';
-    return `<div ${idAttr} class="preview-card" data-uke="${ukeTekst}" style="margin-bottom: 0; background:#ffffff; box-shadow: ${skygge}; border-radius:0; overflow:hidden;">${headerHtml}<div class="preview-grid"><div class="preview-section" style="border-left: 5px solid #faa61a;"><span class="preview-h" style="color: #faa61a;">${cfg.previewHeaders.topic}</span><div style="white-space: pre-wrap;">${d.tema || '-'}</div></div><div class="preview-section" style="border-left: 5px solid #3ba55c;"><span class="preview-h" style="color: #3ba55c;">${cfg.previewHeaders.activities}</span><div style="white-space: pre-wrap;">${aktivitetHtml || '-'}</div></div><div class="preview-section" style="border-left: 5px solid #e67e22;"><span class="preview-h" style="color: #e67e22;">${cfg.previewHeaders.homework}</span><div style="white-space: pre-wrap;">${arbeidskravHtml || '-'}</div></div></div></div>`;
+    const kolonne = (nr, tittel, innhold) => `<div class="preview-section s${nr}"><span class="preview-h">${tittel}</span><div class="preview-tekst">${innhold || '–'}</div></div>`;
+    return `<div ${idAttr} class="preview-card" data-uke="${ukeTekst}">${headerHtml}<div class="preview-grid">${kolonne(1, cfg.editorHeaders.topic, escHtml(d.tema || ''))}${kolonne(2, cfg.editorHeaders.activities, aktivitetHtml)}${kolonne(3, cfg.editorHeaders.homework, arbeidskravHtml)}</div></div>`;
 }
 
 // «Hele perioden»-bryteren i Visning (på som standard).
 function visHelePerioden() {
-    return document.getElementById('toggle-hele-perioden')?.checked !== false;
+    return document.getElementById('toggle-hele-perioden').checked !== false;
 }
 
 // Periodens intervall for faget når uka ligger i en periodeplan med egne bokser, ellers null.
@@ -1541,67 +1897,46 @@ function stabelKortHtml(bokser, hideHeader) {
 }
 
 // Flere uker under hverandre i én beholder, slik at «Kopier bilde» gir ett samlet bilde.
-async function renderPreviewStabel(el, fag, intervall) {
-    const aar = Number(document.getElementById('aar-input').value);
-    el.innerHTML = '<p style="padding:20px; color: white;">Laster uker...</p>';
+async function renderPreviewStabel(el, fag, intervall, gjelder) {
+    const { aar } = lesUke('preview-');
     let bokser = [];
     try {
         bokser = await hentStabelBokser(fag, aar, intervall.fra, intervall.til);
     } catch (e) {
-        el.innerHTML = '<p style="padding:20px; color: red;">Feil ved henting av ukeplaner.</p>';
+        if (gjelder()) el.innerHTML = '<p class="info-tekst">Feil ved henting av ukeplaner.</p>';
         return;
     }
 
+    if (!gjelder()) return;
     if (bokser.length === 0) {
-        el.innerHTML = `<p style="padding:20px; color: white;">Ingen ukeplaner funnet for uke ${intervall.fra}–${intervall.til}.</p>`;
+        visTomVisning(el, `Ingen ukeplaner i uke ${intervall.fra}–${intervall.til}`);
         return;
     }
 
-    const hideHeader = document.getElementById('toggle-hide-header')?.checked || false;
+    const hideHeader = document.getElementById('toggle-hide-header').checked || false;
     el.innerHTML = `<div id="preview-stabel" class="preview-stabel">${stabelKortHtml(bokser, hideHeader)}</div>`;
 }
 
-async function renderPreview(c, d = null) {
-    const el = document.getElementById(c);
-    if (!el) return;
-    const hideHeader = document.getElementById('toggle-hide-header')?.checked || false;
-    const showAll = document.getElementById('toggle-all-fag')?.checked || false;
-    const mainKopierBtn = document.getElementById('kopier-bilde-btn');
+async function renderPreview() {
+    const gjelder = nyKjoring('forhandsvisning');
+    const el = document.getElementById('preview-container');
+    const hideHeader = document.getElementById('toggle-hide-header').checked;
+    const showAll = document.getElementById('toggle-all-fag').checked;
+    const { uke, aar } = lesUke('preview-');
+    tegnVisningHode();
+    document.getElementById('kopier-bilde-btn').style.display = showAll ? 'none' : '';
 
-    if (c === 'preview-container') {
-        if (showAll) {
-            if (mainKopierBtn) mainKopierBtn.style.display = 'none';
-        } else {
-            if (mainKopierBtn) mainKopierBtn.style.display = 'inline-flex';
-        }
-    }
-
-    // Enkeltfag med periodeplan (egne bokser) i valgt uke: hele perioden under hverandre.
-    if (c === 'preview-container' && !d && !showAll) {
-        const fag = document.getElementById('preview-fag-select').value;
-        const uke = Number(document.getElementById('preview-uke-input')?.value || document.getElementById('uke-input').value);
-        const aar = Number(document.getElementById('aar-input').value);
-        const intervall = fag ? hentPeriodeIntervall(fag, aar, uke) : null;
-        if (intervall) {
-            await renderPreviewStabel(el, fag, intervall);
-            return;
-        }
-    }
-
-    if (c === 'preview-container' && showAll) {
-        el.innerHTML = '<p style="padding:20px; color: white;">Laster alle fag...</p>';
-        const uke = document.getElementById('preview-uke-input')?.value || document.getElementById('uke-input').value;
-        const aar = document.getElementById('aar-input').value;
+    if (showAll) {
         const subjects = currentFagData.filter(f => f.skoleaar === currentSchoolYear);
-
         if (subjects.length === 0) {
-            el.innerHTML = '<p style="padding:20px; color: white;">Ingen fag registrert for dette skoleåret.</p>';
+            el.innerHTML = '<p class="info-tekst">Ingen fag registrert for dette skoleåret.</p>';
             return;
         }
 
         try {
             // Fag med periodeplan (egne bokser) får hele perioden under hverandre, de andre bare uka.
-            const boksSett = await Promise.all(subjects.map(f => hentVisningsBokser(f.navn, Number(aar), Number(uke))));
+            const boksSett = await Promise.all(subjects.map(f => hentVisningsBokser(f.navn, aar, uke)));
+            if (!gjelder()) return;
 
             el.innerHTML = '';
             let count = 0;
@@ -1611,58 +1946,43 @@ async function renderPreview(c, d = null) {
                 const cardId = `fag-card-${idx}`;
                 const wrapper = document.createElement('div');
                 wrapper.className = 'fag-card-block';
-                wrapper.style.marginBottom = '30px';
 
                 // Stabelen får id-en selv, slik at «Kopier» tar med alle ukene for faget.
                 const innhold = bokser[0]._stabel
                     ? `<div id="${cardId}" class="preview-stabel">${stabelKortHtml(bokser, hideHeader)}</div>`
                     : buildCardHtml(bokser[0], hideHeader, cardId);
 
-                wrapper.innerHTML = `
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; padding: 0 2px;">
-                        <span style="font-weight: 700; color: #f8fafc; font-size: 14px;"><i class="fas fa-book" style="color: #6366f1; margin-right: 6px;"></i>${fagnavn}</span>
-                        <button class="btn btn-small btn-success" onclick="kopierFagBilde('${cardId}', '${fagnavn}')" style="display: inline-flex; align-items: center; gap: 6px;">
-                            <i class="fas fa-copy"></i> Kopier ${fagnavn}
-                        </button>
-                    </div>
-                    ${innhold}
-                `;
+                wrapper.innerHTML = `<div class="row"><h3>${escHtml(fagnavn)}</h3><span class="sp"></span><button type="button" class="btn">${ikon('copy')}Kopier bilde</button></div>${innhold}`;
+                wrapper.querySelector('.btn').onclick = () => kopierFagBilde(cardId, fagnavn);
                 el.appendChild(wrapper);
                 count++;
             });
 
             if (count === 0) {
-                el.innerHTML = '<p style="padding:20px; color: white;">Ingen ukeplaner funnet for noen fag denne uken.</p>';
+                visTomVisning(el, `Ingen ukeplaner i uke ${uke}`);
             }
         } catch (e) {
-            el.innerHTML = '<p style="padding:20px; color: red;">Feil ved henting av ukeplaner.</p>';
+            if (gjelder()) el.innerHTML = '<p class="info-tekst">Feil ved henting av ukeplaner.</p>';
         }
         return;
     }
 
-    if (!d) {
-        try {
-            const fag = document.getElementById('preview-fag-select').value;
-            if (fag) {
-                const previewUke = document.getElementById('preview-uke-input')?.value || document.getElementById('uke-input').value;
-                const previewAar = document.getElementById('aar-input').value;
-                d = await invokeCommand('hent_plan', { uke: Number(previewUke), ar: Number(previewAar), fag: fag });
-                if (d) {
-                    const pi = await hentPeriodeForVisning(fag, Number(previewAar), Number(previewUke));
-                    if (pi) d._periode = pi;
-                }
-            }
-        } catch (e) { }
-    }
+    const fag = document.getElementById('preview-fag-select').value;
+    // Fag med periodeplan (egne bokser) i valgt uke: hele perioden under hverandre.
+    const intervall = fag ? hentPeriodeIntervall(fag, aar, uke) : null;
+    if (intervall) return renderPreviewStabel(el, fag, intervall, gjelder);
 
-    if (!d) {
-        el.innerHTML = '<p style="padding:20px; color: white;">Ingen plan funnet.</p>';
+    let plan = null;
+    try {
+        if (fag) plan = await invokeCommand('hent_plan', { uke, ar: aar, fag });
+        if (plan) plan._periode = await hentPeriodeForVisning(fag, aar, uke);
+    } catch (e) {
+        if (gjelder()) el.innerHTML = '<p class="info-tekst">Feil ved henting av ukeplanen.</p>';
         return;
     }
-
-    const h = buildCardHtml(d, hideHeader, 'single-preview-card');
-    if (c === 'sok-resultat-container') el.innerHTML += h;
-    else el.innerHTML = h;
+    if (!gjelder()) return;
+    if (harInnhold(plan)) el.innerHTML = buildCardHtml(plan, hideHeader, 'single-preview-card');
+    else visTomVisning(el, `Ingen plan${fag ? ' for ' + fag : ''} i uke ${uke}`);
 }
 
 const KOPIBILDE_SKALA = 1.5;                // ~1700 px bredde for et kort, godt nok til utskrift i A4-bredde
@@ -1670,15 +1990,25 @@ const KOPIBILDE_MAKS_PIKSLER = 3_000_000;   // tak på bildets størrelse i piks
 
 window.kopierFagBilde = function (cardId, fagnavn) {
     const target = document.getElementById(cardId) || document.querySelector('#preview-container .preview-card');
-    if (!target) return alert("Fant ikke kortet som skal kopieres.");
+    if (!target) return showToast('Fant ikke planen som skal kopieres', true);
+    kopierKortBilde(target, fagnavn);
+};
+
+function kopierKortBilde(kilde, fagnavn) {
+    // Tegn en kopi utenfor skjermen i fast bredde (som i PDF-eksporten). Tegnes kortet slik det står i vinduet,
+    // blir bildet bredt og strukket når programmet er maksimert, og høyt og smalt i et lite vindu.
+    const wrapper = document.createElement('div');
+    wrapper.style.cssText = `position:fixed; left:-99999px; top:0; width:${UKEPLAN_KORTBREDDE}px;`;
+    const target = kilde.cloneNode(true);
+    target.removeAttribute('id');
+    wrapper.appendChild(target);
+    document.body.appendChild(wrapper);
 
     // Bildet skal være skarpt nok til Word/Teams uten å bli gigantisk (treg koding og stor utklippstavle
     // på trege PC-er). Skalaen begrenses av samlet pikselflate og av canvas-grensen (~16000 px høyde).
     const flate = Math.max(1, target.offsetWidth) * Math.max(1, target.offsetHeight);
     const scale = Math.max(1, Math.min(KOPIBILDE_SKALA, Math.sqrt(KOPIBILDE_MAKS_PIKSLER / flate), 15000 / Math.max(1, target.offsetHeight)));
-    // Stabler får hvit bakgrunn i bildet (mellomrommet mellom ukene), ellers blir det gjennomsiktig.
-    const bakgrunn = target.classList.contains('preview-stabel') ? '#ffffff' : null;
-    html2canvas(target, { scale, backgroundColor: bakgrunn, logging: false, useCORS: true }).then(c => {
+    html2canvas(target, { scale, backgroundColor: '#ffffff', logging: false, useCORS: true }).finally(() => wrapper.remove()).then(c => {
         c.toBlob(async b => {
             try {
                 // Har planen lenker, følger de med som tekst (klikkbar liste) i samme utklipp som bildet.
@@ -1701,67 +2031,92 @@ window.kopierFagBilde = function (cardId, fagnavn) {
     }).catch(() => {
         showToast('Feil ved bildegenerering', true);
     });
-};
+}
+
+// «Kopier bilde» i Planlegger: samme kort som i Visning, uten å måtte bytte dit.
+document.getElementById('editor-kopier-btn').addEventListener('click', async () => {
+    const fag = activeEditorFag;
+    if (!fag) return showToast('Legg til et fag først', true);
+    await lagreUtestaende();
+    lastVisningsvalg();
+    const { uke, aar } = lesUke('');
+    const skjulHeader = document.getElementById('toggle-hide-header').checked;
+    try {
+        const bokser = await hentVisningsBokser(fag, aar, uke);
+        if (!bokser.some(harInnhold)) return showToast('Skriv noe i planen først', true);
+        const holder = document.createElement('div');
+        holder.innerHTML = bokser[0]._stabel ? `<div class="preview-stabel">${stabelKortHtml(bokser, skjulHeader)}</div>` : buildCardHtml(bokser[0], skjulHeader);
+        kopierKortBilde(holder.firstElementChild, fag);
+    } catch (e) {
+        console.error(e);
+        showToast('Feil ved bildegenerering', true);
+    }
+});
+document.getElementById('editor-pdf-btn').addEventListener('click', async () => {
+    if (!activeEditorFag) return showToast('Legg til et fag først', true);
+    await lagreUtestaende();
+    synkVisning();
+    openPdfExportModal(true);
+});
 
 let pdfExportLastPath = null;
 
-function openPdfExportModal() {
+function openPdfExportModal(bareValgtFag = false) {
     const modal = document.getElementById('modal-pdf-export');
     const list = document.getElementById('pdf-export-fag-list');
-    const showAll = document.getElementById('toggle-all-fag')?.checked || false;
-    const singleFag = document.getElementById('preview-fag-select')?.value;
+    const showAll = !bareValgtFag && document.getElementById('toggle-all-fag').checked;
+    const singleFag = document.getElementById('preview-fag-select').value;
     const subjects = currentFagData.filter(f => f.skoleaar === currentSchoolYear);
-    const uke = document.getElementById('preview-uke-input')?.value || document.getElementById('uke-input').value;
+    const { uke, aar } = lesUke('preview-');
 
-    const stabel = showAll || !singleFag ? null : hentPeriodeIntervall(singleFag, Number(document.getElementById('aar-input').value), Number(uke));
+    const stabel = showAll || !singleFag ? null : hentPeriodeIntervall(singleFag, aar, uke);
     document.getElementById('pdf-export-uke-label').textContent = stabel ? `${stabel.fra}–${stabel.til}` : uke;
 
     list.innerHTML = '';
     if (subjects.length === 0) {
-        list.innerHTML = '<p style="color:#94a3b8; font-size:13px;">Ingen fag registrert for dette skoleåret.</p>';
+        list.innerHTML = '<p class="mut">Ingen fag registrert for dette skoleåret.</p>';
     } else {
         subjects.forEach(f => {
             const checked = showAll || f.navn === singleFag;
             const row = document.createElement('label');
             row.className = 'switch-label';
-            row.style.width = '100%';
-            row.style.justifyContent = 'space-between';
-            row.innerHTML = `<span>${f.navn}</span><span class="switch"><input type="checkbox" class="pdf-export-fag-checkbox" data-fag="${f.navn}" ${checked ? 'checked' : ''}><span class="slider"></span></span>`;
+            row.innerHTML = `<span>${escHtml(f.navn)}</span><span class="switch"><input type="checkbox" class="pdf-export-fag-checkbox" data-fag="${escHtml(f.navn)}" ${checked ? 'checked' : ''}><span class="slider"></span></span>`;
             list.appendChild(row);
         });
     }
 
     document.getElementById('pdf-export-view-select').style.display = '';
     document.getElementById('pdf-export-view-status').style.display = 'none';
-    modal.style.display = 'block';
+    modal.style.display = 'grid';
 }
 
 function closePdfExportModal() {
     document.getElementById('modal-pdf-export').style.display = 'none';
 }
 
-function showPdfExportStatus({ icon, iconColor, text, actions }) {
+function showPdfExportStatus({ icon, farge, text, actions }) {
     document.getElementById('pdf-export-view-select').style.display = 'none';
     document.getElementById('pdf-export-view-status').style.display = '';
-    document.getElementById('pdf-export-status-icon').innerHTML = `<i class="fas ${icon}" style="color:${iconColor};"></i>`;
+    const ikonEl = document.getElementById('pdf-export-status-icon');
+    ikonEl.innerHTML = ikon(icon, icon === 'spin' ? 'snurr' : '');
+    ikonEl.style.color = `var(--${farge})`;
     document.getElementById('pdf-export-status-text').textContent = text;
     document.getElementById('pdf-export-status-actions').innerHTML = actions
         .map(a => `<button class="btn ${a.cls}" data-action="${a.action}">${a.html}</button>`)
         .join('');
 }
 
-document.getElementById('lagre-pdf-btn')?.addEventListener('click', () => {
-    const previewContainer = document.getElementById('preview-container');
-    if (!previewContainer || !previewContainer.innerHTML.trim()) {
+document.getElementById('lagre-pdf-btn').addEventListener('click', () => {
+    if (!document.querySelector('#preview-container .preview-card')) {
         showToast('Ingen plan å lagre', true);
         return;
     }
     openPdfExportModal();
 });
 
-document.getElementById('pdf-export-avbryt-btn')?.addEventListener('click', closePdfExportModal);
+document.getElementById('pdf-export-avbryt-btn').addEventListener('click', closePdfExportModal);
 
-document.getElementById('pdf-export-status-actions')?.addEventListener('click', async (e) => {
+document.getElementById('pdf-export-status-actions').addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-action]');
     if (!btn) return;
     if (btn.dataset.action === 'close') {
@@ -1873,23 +2228,34 @@ async function capturePdfBlokker(blokkHtml, widthPx, bg, bilderUt, lenkerUt) {
 function fagKortSideHtml(plan, hideHeader) {
     if (plan._stabel) {
         // Stabel med flere uker: fagnavnet bare på første kort, og ingen fagnavn med «Skjul header».
-        return `<div>${buildCardHtml(plan, false, null, { visFag: plan._forste && !hideHeader, utenSkygge: true, lenkeNr: false })}</div>`;
+        return `<div>${buildCardHtml(plan, false, null, { visFag: plan._forste && !hideHeader, lenkeNr: false })}</div>`;
     }
     const fagLabelHtml = hideHeader
-        ? `<div style="font-family:'Inter','Segoe UI',-apple-system,BlinkMacSystemFont,Roboto,Helvetica,Arial,sans-serif; font-weight:700; font-size:15px; color:#0f172a; margin-bottom:6px;">${plan.fag}</div>`
+        ? `<div style="font-family:var(--font); font-weight:700; font-size:15px; color:#0f172a; margin-bottom:6px;">${escHtml(plan.fag)}</div>`
         : '';
     return `<div>${fagLabelHtml}${buildCardHtml(plan, hideHeader, null, { lenkeNr: false })}</div>`;
 }
 
-function tittelHtml(uke) {
-    return `<div style="font-family:'Inter','Segoe UI',-apple-system,BlinkMacSystemFont,Roboto,Helvetica,Arial,sans-serif; font-weight:800; font-size:30px; color:#0f172a; text-align:center;">Uke ${uke}</div>`;
+// «4.–22. januar 2027», til toppen av PDF-ene.
+function pdfDatoer(fra, til, aar) {
+    const slutt = mandagIUke(til, aar);
+    slutt.setDate(slutt.getDate() + 4);
+    return `${ukeDatoer(fra, aar, til, 'long')} ${slutt.getFullYear()}`;
+}
+
+// Toppen av PDF-en: logoen til venstre, så tittel og datoer. Fargene står fast, så den blir lik i mørk utgave.
+function pdfToppHtml(tittel, undertittel) {
+    return `<div class="pdf-topp">
+        <svg width="50" height="50" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><rect x="18.5" y="20" width="8" height="23" rx="2.5" fill="#faa61a"/><rect x="28" y="8" width="8" height="35" rx="2.5" fill="#3ba55c"/><rect x="37.5" y="14" width="8" height="29" rx="2.5" fill="#e67e22"/><path d="M8 30v12a13 13 0 0013 13h22a13 13 0 0013-13V30" fill="none" stroke="#1e293b" stroke-width="7.5" stroke-linecap="round"/></svg>
+        <div><div class="pdf-tittel">${escHtml(tittel)}</div><div class="pdf-datoer">${escHtml(undertittel)}</div></div>
+    </div>`;
 }
 
 // Logoen er lik hver gang, så bildet lages én gang og gjenbrukes.
 let footerBildeData = null;
 async function footerBildeNokkel(bilderUt) {
     if (!footerBildeData) {
-        const html = `<div class="logo-text" style="display:inline-block; font-size:11px;"><span style="color:#0f172a;">Ukeplan</span><span style="color:#facc15;">Lager</span></div>`;
+        const html = `<div style="display:inline-block; font:600 11px var(--font); color:#566265;">UkeplanLager</div>`;
         const key = await capturePdfHtmlBilde(html, 260, null, bilderUt);
         footerBildeData = bilderUt.find(b => b.key === key)?.dataB64 || null;
         return key;
@@ -1899,19 +2265,18 @@ async function footerBildeNokkel(bilderUt) {
     return key;
 }
 
-document.getElementById('pdf-export-start-btn')?.addEventListener('click', async () => {
+document.getElementById('pdf-export-start-btn').addEventListener('click', async () => {
     const checkboxes = Array.from(document.querySelectorAll('.pdf-export-fag-checkbox:checked'));
     if (checkboxes.length === 0) {
-        alert('Velg minst ett fag.');
+        showToast('Velg minst ett fag', true);
         return;
     }
 
     const fagNavn = checkboxes.map(cb => cb.dataset.fag);
-    const uke = document.getElementById('preview-uke-input')?.value || document.getElementById('uke-input').value;
-    const aar = document.getElementById('aar-input').value;
-    const hideHeader = document.getElementById('toggle-hide-header')?.checked || false;
+    const { uke, aar } = lesUke('preview-');
+    const hideHeader = document.getElementById('toggle-hide-header').checked || false;
 
-    showPdfExportStatus({ icon: 'fa-spinner fa-spin', iconColor: '#6366f1', text: 'Genererer PDF...', actions: [] });
+    showPdfExportStatus({ icon: 'spin', farge: 'hoved', text: 'Genererer PDF...', actions: [] });
 
     try {
         // Samme regel som i visningen: fag med periodeplan (egne bokser) får hele perioden, de andre bare uka.
@@ -1920,9 +2285,9 @@ document.getElementById('pdf-export-start-btn')?.addEventListener('click', async
 
         if (gyldigePlaner.length === 0) {
             showPdfExportStatus({
-                icon: 'fa-exclamation-triangle', iconColor: '#f59e0b',
+                icon: 'warn', farge: 'varsel',
                 text: 'Ingen ukeplaner funnet for de valgte fagene denne uken.',
-                actions: [{ action: 'close', cls: 'btn-secondary', html: 'Lukk' }],
+                actions: [{ action: 'close', cls: '', html: 'Lukk' }],
             });
             return;
         }
@@ -1934,16 +2299,16 @@ document.getElementById('pdf-export-start-btn')?.addEventListener('click', async
             .filter((fag, i) => plansPerFag[i].length > 0)
             .map(fag => hentPeriodeIntervall(fag, Number(aar), Number(uke)));
         const felles = intervaller[0];
-        const ukeTekst = felles && intervaller.every(i => i && i.fra === felles.fra && i.til === felles.til)
-            ? `${felles.fra}–${felles.til}`
-            : String(uke);
+        const { fra, til } = felles && intervaller.every(i => i && i.fra === felles.fra && i.til === felles.til)
+            ? felles : { fra: uke, til: uke };
+        const ukeTekst = fra === til ? String(fra) : `${fra}–${til}`;
 
         // Tittel og alle kort tegnes samlet (få html2canvas-kjøringer), og klippes til ett bilde hver.
         // Lenker i planene blir klikkbare områder over kortbildet.
         const bilder = [];
         const lenkerPerBilde = {};
         const nokler = await capturePdfBlokker(
-            [tittelHtml(ukeTekst), ...gyldigePlaner.map(p => fagKortSideHtml(p, hideHeader))],
+            [pdfToppHtml(`Uke ${ukeTekst}`, pdfDatoer(fra, til, aar)), ...gyldigePlaner.map(p => fagKortSideHtml(p, hideHeader))],
             UKEPLAN_KORTBREDDE, '#ffffff', bilder, lenkerPerBilde);
         const tittelKey = nokler[0];
         // Uker i en stabel ligger inntil hverandre i PDF-en, som i visningen.
@@ -1953,9 +2318,9 @@ document.getElementById('pdf-export-start-btn')?.addEventListener('click', async
 
         if (sider.length === 0) {
             showPdfExportStatus({
-                icon: 'fa-exclamation-triangle', iconColor: '#ef4444',
+                icon: 'warn', farge: 'feil',
                 text: 'Kunne ikke generere sidebilder for PDF-en.',
-                actions: [{ action: 'close', cls: 'btn-secondary', html: 'Lukk' }],
+                actions: [{ action: 'close', cls: '', html: 'Lukk' }],
             });
             return;
         }
@@ -1967,12 +2332,12 @@ document.getElementById('pdf-export-start-btn')?.addEventListener('click', async
         if (result) {
             pdfExportLastPath = result;
             showPdfExportStatus({
-                icon: 'fa-check-circle', iconColor: '#43b581',
+                icon: 'ok', farge: 'ok',
                 text: `Lagret: ${result}`,
                 actions: [
-                    { action: 'open-folder', cls: 'btn-secondary', html: '<i class="fas fa-folder-open"></i> Åpne mappe' },
-                    { action: 'open-file', cls: 'btn-success', html: '<i class="fas fa-file-pdf"></i> Åpne fil' },
-                    { action: 'close', cls: 'btn-secondary', html: 'Lukk' },
+                    { action: 'open-folder', cls: '', html: ikon('dir') + 'Åpne mappe' },
+                    { action: 'open-file', cls: 'btn-primary', html: ikon('pdf') + 'Åpne fil' },
+                    { action: 'close', cls: '', html: 'Lukk' },
                 ],
             });
         } else {
@@ -1981,49 +2346,67 @@ document.getElementById('pdf-export-start-btn')?.addEventListener('click', async
         }
     } catch (e) {
         showPdfExportStatus({
-            icon: 'fa-exclamation-triangle', iconColor: '#ef4444',
+            icon: 'warn', farge: 'feil',
             text: 'Kunne ikke lagre PDF: ' + (e.message || e),
-            actions: [{ action: 'close', cls: 'btn-secondary', html: 'Lukk' }],
+            actions: [{ action: 'close', cls: '', html: 'Lukk' }],
         });
     }
 });
 
-document.getElementById('oppdater-preview-btn')?.addEventListener('click', async () => {
-    await renderPreview('preview-container');
-    showToast('Visning oppdatert');
-});
-document.getElementById('kopier-bilde-btn')?.addEventListener('click', () => {
+document.getElementById('kopier-bilde-btn').addEventListener('click', () => {
     const stabel = document.getElementById('preview-stabel');
     const singleCard = stabel || document.getElementById('single-preview-card') || document.querySelector('#preview-container .preview-card');
-    if (!singleCard) return alert("Ingen plan å kopiere.");
-    const fag = document.getElementById('preview-fag-select')?.value || 'Ukeplan';
+    if (!singleCard) return showToast('Ingen plan å kopiere', true);
+    const fag = document.getElementById('preview-fag-select').value || 'Ukeplan';
     window.kopierFagBilde(stabel ? 'preview-stabel' : 'single-preview-card', fag);
 });
 
 async function loadSearchDropdown() {
     const s = document.getElementById('sok-fag');
-    s.innerHTML = '';
+    const valgt = s.value;
+    s.innerHTML = '<option value="">Alle fag</option>';
     currentFagData.forEach(f => {
         const o = document.createElement('option');
         o.value = f.navn;
         o.textContent = `${f.navn} (${f.skoleaar})`;
         s.appendChild(o);
     });
-    s.value = document.getElementById('fag-select').value;
+    s.value = valgt;
+    utforSok();
 }
 
+const SOK_MAKS_TREFF = 200;
 window.utforSok = async function () {
+    const gjelder = nyKjoring('sok');
     const c = document.getElementById('sok-resultat-container');
-    c.innerHTML = '<p style="color:white; padding:10px;">Søker...</p>';
+    const fag = document.getElementById('sok-fag').value, q = document.getElementById('sok-tekst').value;
     try {
-        const r = await invokeCommand('sok_planer', { fag: document.getElementById('sok-fag').value, q: document.getElementById('sok-tekst').value });
-        c.innerHTML = '';
-        if (r.length === 0) c.innerHTML = '<p style="color:white; padding:10px;">Ingen treff funnet.</p>';
-        r.forEach(d => renderPreview('sok-resultat-container', d));
+        const sett = await Promise.all((fag ? [fag] : currentFagData.map(f => f.navn)).map(f => invokeCommand('sok_planer', { fag: f, q })));
+        if (!gjelder()) return;
+        const treff = sett.flat().filter(harInnhold).sort((a, b) => b.år - a.år || b.uke - a.uke);
+        c.innerHTML = `<p class="mut">${treff.length === 0 ? 'Ingen treff. Prøv et kortere ord, eller velg «Alle fag».' : treff.length === 1 ? '1 ukeplan' : treff.length + ' ukeplaner'}${treff.length > SOK_MAKS_TREFF ? `. Viser de ${SOK_MAKS_TREFF} nyeste` : ''}</p>`;
+        const liste = document.createElement('div');
+        liste.className = 'liste';
+        treff.slice(0, SOK_MAKS_TREFF).forEach(p => {
+            const rad = document.createElement('div');
+            rad.innerHTML = `<div class="it"><span class="nr">Uke ${p.uke}</span><div><b>${escHtml(p.tema || 'Uten tema')}</b><p class="mut">${escHtml(p.fag)}, ${p.år}</p></div><button type="button" class="btn">Vis</button><button type="button" class="btn">${ikon('copy')}Bruk i uke ${escHtml(document.getElementById('uke-input').value)}</button></div>`;
+            const [vis, bruk] = rad.querySelectorAll('.btn');
+            vis.onclick = () => {
+                const apen = rad.querySelector('.it-kort');
+                if (apen) apen.remove();
+                else rad.insertAdjacentHTML('beforeend', `<div class="it-kort">${buildCardHtml(p)}</div>`);
+                vis.textContent = apen ? 'Vis' : 'Lukk';
+            };
+            bruk.onclick = () => brukPlan(p);
+            liste.appendChild(rad);
+        });
+        c.appendChild(liste);
     } catch (e) {
-        c.innerHTML = '<p style="color:red; padding:10px;">Feil ved søk.</p>';
+        c.innerHTML = '<p class="info-tekst">Feil ved søk.</p>';
     }
 };
+document.getElementById('sok-form').addEventListener('submit', (e) => { e.preventDefault(); utforSok(); });
+document.getElementById('sok-fag').addEventListener('change', () => utforSok());
 
 async function loadTimelineDropdown() {
     const s = document.getElementById('tidslinje-fag');
@@ -2040,14 +2423,15 @@ async function loadTimelineDropdown() {
 }
 
 async function hentTidslinje() {
+    const gjelder = nyKjoring('tidslinje');
     const fagNavn = document.getElementById('tidslinje-fag').value;
     const c = document.getElementById('tidslinje-liste');
-    c.innerHTML = '<p style="color:white; padding: 15px;">Laster...</p>';
     try {
         const r = await invokeCommand('hent_tidslinje', { fag: fagNavn });
+        if (!gjelder()) return;
         c.innerHTML = '';
         if (r.length === 0) {
-            c.innerHTML = '<p style="color:white; padding: 15px;">Ingen planer funnet.</p>';
+            c.innerHTML = '<div class="tomt"><h3>Ingen planer i dette faget ennå</h3></div>';
             return;
         }
         const fagObj = currentFagData.find(f => f.navn === fagNavn);
@@ -2055,9 +2439,10 @@ async function hentTidslinje() {
         const cfg = SPRAK_CONFIG[sprak] || SPRAK_CONFIG["Bokmål"];
 
         r.forEach(d => {
-            const i = document.createElement('div');
+            const i = document.createElement('button');
+            i.type = 'button';
             i.className = 'timeline-item';
-            i.innerHTML = `<div class="timeline-info">${cfg.editorHeaders.week} ${d.uke} - ${d.år}</div><div class="timeline-tema">${d.tema || 'Uten tema'}</div>`;
+            i.innerHTML = `<span class="timeline-info">${cfg.editorHeaders.week} ${d.uke}, ${d.år}</span><span>${escHtml(d.tema || 'Uten tema')}</span>${ikon('r', 'liten')}`;
             i.onclick = async () => {
                 const p = await invokeCommand('hent_plan', { uke: d.uke, ar: d.år, fag: fagNavn });
                 visModalMedPlan(p);
@@ -2065,18 +2450,16 @@ async function hentTidslinje() {
             c.appendChild(i);
         });
     } catch (e) {
-        c.innerHTML = '<p style="color:red; padding: 15px;">Feil ved henting av tidslinje.</p>';
+        c.innerHTML = '<p class="info-tekst">Feil ved henting av tidslinje.</p>';
     }
 }
 
 function initDate() {
-    const d = new Date(); d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7)); const wk = Math.ceil((((d - new Date(Date.UTC(d.getUTCFullYear(), 0, 1))) / 86400000) + 1) / 7) + 1;
-    document.getElementById('uke-display').textContent = wk; document.getElementById('uke-input').value = wk; document.getElementById('aar-input').value = new Date().getFullYear();
-    const realNextWeek = getRealWeek() + 1;
-    const realNextWeekFixed = realNextWeek > 53 ? 1 : realNextWeek;
-    if (wk === realNextWeekFixed) document.getElementById('uke-label').textContent = "Neste uke";
-    else if (wk === getRealWeek()) document.getElementById('uke-label').textContent = "Denne uken";
-    else document.getElementById('uke-label').textContent = "";
+    const naa = isoUke(), { uke, aar } = flyttUke(naa.uke, naa.aar, 1);
+    document.getElementById('uke-display').textContent = uke;
+    document.getElementById('uke-input').value = uke;
+    document.getElementById('aar-input').value = aar;
+    visUkestatus('editor', SPRAK_CONFIG["Bokmål"]);
 }
 
 /* ============================================================
@@ -2133,24 +2516,23 @@ function renderChangelogEntries(container, entries, sortNyhetFirst) {
 
 async function renderChangelog() {
     const el = document.getElementById('changelog-list');
-    if (!el) return;
-    el.innerHTML = '<p style="padding:16px; color:#94a3b8;">Laster endringslogg...</p>';
+    el.innerHTML = '<p class="info-tekst">Laster endringslogg...</p>';
     let versions;
     try {
         versions = await loadChangelog();
     } catch (e) {
         console.error('Kunne ikke laste changelog.json:', e);
-        el.innerHTML = '<p style="padding:16px; color:#ef4444;">Kunne ikke laste endringsloggen.</p>';
+        el.innerHTML = '<p class="info-tekst">Kunne ikke laste endringsloggen.</p>';
         return;
     }
     if (!versions.length) {
-        el.innerHTML = '<p style="padding:16px; color:#94a3b8;">Ingen endringer registrert enda.</p>';
+        el.innerHTML = '<p class="info-tekst">Ingen endringer registrert enda.</p>';
         return;
     }
     el.innerHTML = '';
     versions.forEach((v, idx) => {
         const card = document.createElement('div');
-        card.className = 'cl-card glass-panel';
+        card.className = 'cl-card';
 
         const head = document.createElement('div');
         head.className = 'cl-card-head';
@@ -2165,7 +2547,7 @@ async function renderChangelog() {
         }
         const date = document.createElement('div');
         date.className = 'cl-card-date';
-        date.textContent = v.date || '';
+        date.textContent = norskDato(v.date);
         head.appendChild(title);
         head.appendChild(date);
         card.appendChild(head);
@@ -2179,15 +2561,19 @@ async function renderChangelog() {
     });
 }
 
+function norskDato(iso) {
+    return iso ? new Date(iso + 'T12:00').toLocaleDateString('nb-NO', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+}
+
 function showWhatsNew(versionBlock) {
     const modal = document.getElementById('modal-whats-new');
     const verLabel = document.getElementById('whats-new-version');
     const list = document.getElementById('whats-new-list');
     if (!modal || !list) return;
     list.innerHTML = '';
-    if (verLabel) verLabel.textContent = `Nytt i versjon ${versionBlock.version}${versionBlock.date ? ' · ' + versionBlock.date : ''}`;
+    if (verLabel) verLabel.textContent = `Nytt i versjon ${versionBlock.version}${versionBlock.date ? ', ' + norskDato(versionBlock.date) : ''}`;
     renderChangelogEntries(list, versionBlock.entries || [], true);
-    modal.style.display = 'block';
+    modal.style.display = 'grid';
 }
 
 // Åpnes manuelt fra "Om..."-visningen. Viser alltid øverste (nyeste) blokk.
@@ -2200,159 +2586,179 @@ async function openLatestWhatsNew() {
     }
 }
 
-// Kalles ved oppstart: viser popup kun når appen nettopp er oppdatert til en ny versjon.
-async function maybeShowWhatsNew(currentVersion) {
-    if (!currentVersion) return;
-    let lastSeen = null;
-    try { lastSeen = localStorage.getItem(LAST_SEEN_VERSION_KEY); } catch (e) { return; }
-
-    if (!lastSeen) {
-        // Fersk installasjon – ikke vis popup, bare husk gjeldende versjon.
-        try { localStorage.setItem(LAST_SEEN_VERSION_KEY, currentVersion); } catch (e) { }
-        return;
+// Kalles når ukeplanene er åpnet. Viser hva som er nytt første gang en ny versjon starter. De som kommer fra en
+// versjon før 3.0, får velkomstvinduet i stedet for den vanlige listen.
+async function visNyttEtterOppdatering() {
+    let ver, sist = null;
+    try { ver = await window.__TAURI__.app.getVersion(); } catch (e) { return console.error(e); }
+    try { sist = localStorage.getItem(LAST_SEEN_VERSION_KEY); localStorage.setItem(LAST_SEEN_VERSION_KEY, ver); } catch (e) { console.error(e); }
+    if (sist === ver) return;
+    // Uten en husket versjon er det enten en ny installasjon, eller en gammel versjon som ikke lagret den.
+    const fraGammel = sist ? parseInt(sist) < 3 : startTilstand === 'klar' && currentFagData.length > 0;
+    if (fraGammel && innstillinger['sett_v3'] !== 'ja') {
+        settInnstilling('sett_v3', 'ja');
+        return visVelkomst3();
     }
-    if (lastSeen === currentVersion) return;
-
+    // En ny bruker skal ikke få velkomstvinduet senere heller. Lagres i databasen, for localStorage kan gå tapt.
+    if (!sist && !currentFagData.length) settInnstilling('sett_v3', 'ja');
+    if (!sist) return;
     try {
         const versions = await loadChangelog();
-        const block = versions.find(v => v.version === currentVersion) || versions[0];
+        const block = versions.find(v => v.version === ver);
         if (block) showWhatsNew(block);
     } catch (e) {
         console.error('Kunne ikke laste changelog.json:', e);
-    } finally {
-        try { localStorage.setItem(LAST_SEEN_VERSION_KEY, currentVersion); } catch (e) { }
     }
 }
 
-document.getElementById('whats-new-ok-btn')?.addEventListener('click', () => {
+async function visVelkomst3() {
+    document.getElementById('modal-v3').style.display = 'grid';
+    document.getElementById('v3-ok-btn').focus();
+    await visV3Lagring();
+}
+
+// Rådet om OneDrive nederst i velkomstvinduet. Vises bare når ukeplanene ikke ligger der allerede.
+async function visV3Lagring() {
+    const el = document.getElementById('v3-lagring');
+    el.hidden = true;
+    await updateDbPathDisplay();
+    if (!dbSti || dbIOneDrive()) return;
+    const forslag = (await invokeCommand('db_status')).onedrive;
+    const ledig = forslag.some(o => o.finnes) ? null : forslag[0];
+    const tittel = document.getElementById('v3-lagring-tittel'), tekst = document.getElementById('v3-lagring-tekst'), knapp = document.getElementById('v3-flytt-btn');
+    tittel.textContent = 'Vi anbefaler å flytte ukeplanene til OneDrive';
+    tekst.textContent = 'Nå ligger de bare på denne PC-en. Blir den ødelagt eller byttet ut, kan planene bli borte. '
+        + (ledig ? `I «${ledig.navn}» har du alltid en kopi.`
+            : forslag.length ? 'Det ligger allerede en database med ukeplaner i OneDrive, så velg selv hvilken du vil bruke.'
+                : 'OneDrive er ikke satt opp på denne PC-en. Logg inn i OneDrive først, så kan du flytte planene under Innstillinger → Database.');
+    knapp.hidden = !forslag.length;
+    knapp.disabled = false;
+    knapp.innerHTML = ledig ? ikon('cloud') + 'Flytt til OneDrive' : ikon('cloud') + 'Åpne databaseinnstillingene';
+    knapp.onclick = async () => {
+        if (!ledig) { document.getElementById('modal-v3').style.display = 'none'; return switchView('settings-db'); }
+        knapp.disabled = true;
+        knapp.innerHTML = ikon('spin', 'snurr') + 'Flytter …';
+        try {
+            if (!await lagreUtestaende()) throw new Error('Det siste du skrev, er ikke lagret ennå');
+            await invokeCommand('move_db', { path: ledig.sti, bareNy: true });
+            await updateDbPathDisplay();
+            tittel.textContent = 'Ukeplanene ligger nå i OneDrive';
+            tekst.textContent = 'Du trenger ikke gjøre noe mer. Den gamle filen ligger igjen på PC-en som en ekstra kopi.';
+            knapp.hidden = true;
+        } catch (e) {
+            console.error(e);
+            tekst.textContent = `Fikk ikke flyttet ukeplanene. De ligger trygt der de var. Du kan prøve igjen, eller flytte dem senere under Innstillinger → Database. (${e.message || e})`;
+            knapp.disabled = false;
+            knapp.innerHTML = ikon('cloud') + 'Prøv igjen';
+        }
+    };
+    el.hidden = false;
+}
+document.getElementById('v3-ok-btn').addEventListener('click', () => { document.getElementById('modal-v3').style.display = 'none'; });
+document.getElementById('v3-alt-btn').addEventListener('click', () => { document.getElementById('modal-v3').style.display = 'none'; switchView('changelog'); });
+document.getElementById('om-v3-btn').addEventListener('click', visVelkomst3);
+
+document.getElementById('whats-new-ok-btn').addEventListener('click', () => {
     const modal = document.getElementById('modal-whats-new');
-    if (modal) modal.style.display = 'none';
+    modal.style.display = 'none';
 });
-document.getElementById('show-whats-new-btn')?.addEventListener('click', () => openLatestWhatsNew());
+document.getElementById('show-whats-new-btn').addEventListener('click', () => openLatestWhatsNew());
+
+// ---------- Oppdatering ----------
+// Varselet nede til høyre når en ny versjon er klar. «Senere» skjuler det til neste gang programmet starter.
+let oppdaterer = false, utsattVersjon = null;
+
+function visOppdatering(update) {
+    const el = id => document.getElementById(id);
+    const varsel = el('notification'), undertekst = el('notification-submessage'), knapp = el('restart-button'), senere = el('close-notification-btn');
+    const framdrift = el('update-progress-container'), strek = el('update-progress-bar');
+    el('notification-message').textContent = `UkeplanLager ${update.version} er klar`;
+    undertekst.textContent = 'Det tar omtrent et minutt. Programmet starter på nytt når det er ferdig, og ukeplanene dine blir lagret først.';
+    framdrift.style.display = 'none';
+    strek.style.width = '0%';
+    knapp.disabled = false;
+    knapp.textContent = 'Oppdater nå';
+    senere.style.display = '';
+    senere.onclick = () => { utsattVersjon = update.version; varsel.style.display = 'none'; };
+    varsel.style.display = 'flex';
+
+    knapp.onclick = async () => {
+        oppdaterer = true;
+        knapp.disabled = true;
+        senere.style.display = 'none';
+        knapp.innerHTML = ikon('spin', 'snurr') + 'Oppdaterer …';
+        undertekst.textContent = 'Lagrer ukeplanene …';
+        let lastet = 0, totalt = 0;
+        try {
+            if (!await lagreUtestaende()) throw new Error('lagring');
+            undertekst.textContent = 'Laster ned …';
+            framdrift.style.display = 'block';
+            await update.downloadAndInstall((event) => {
+                if (event.event === 'Started') totalt = event.data.contentLength || 0;
+                if (event.event === 'Progress' && totalt) {
+                    lastet += event.data.chunkLength;
+                    const prosent = Math.min(100, Math.round(lastet / totalt * 100));
+                    strek.style.width = `${prosent}%`;
+                    undertekst.textContent = `Laster ned … ${prosent} %`;
+                }
+                if (event.event === 'Finished') {
+                    strek.style.width = '100%';
+                    undertekst.textContent = 'Installerer. Programmet starter på nytt om litt.';
+                }
+            });
+            await invokeCommand('restart_app');
+        } catch (err) {
+            console.error('Oppdateringsfeil:', err);
+            oppdaterer = false;
+            undertekst.textContent = err.message === 'lagring'
+                ? 'Det siste du skrev, er ikke lagret ennå. Vent litt og prøv igjen.'
+                : 'Oppdateringen gikk ikke. Sjekk at du er på nett, og prøv igjen. Programmet virker som før.';
+            framdrift.style.display = 'none';
+            knapp.disabled = false;
+            knapp.textContent = 'Prøv igjen';
+            senere.style.display = '';
+        }
+    };
+}
 
 async function checkTauriUpdate(manual = false) {
-    const notif = document.getElementById('notification');
-    const notifMsg = document.getElementById('notification-message');
-    const notifSubMsg = document.getElementById('notification-submessage');
-    const restartBtn = document.getElementById('restart-button');
-    const progressContainer = document.getElementById('update-progress-container');
-    const progressBar = document.getElementById('update-progress-bar');
-    const manualStatus = document.getElementById('manual-update-status');
-    const manualBtn = document.getElementById('check-update-manual-btn');
-
-    if (manual && manualStatus) {
-        manualStatus.textContent = "Søker etter oppdateringer...";
-        manualStatus.style.color = "#94a3b8";
-        if (manualBtn) manualBtn.disabled = true;
-    }
-
+    if (oppdaterer) return;
+    const knapp = document.getElementById('check-update-manual-btn'), status = document.getElementById('manual-update-status');
+    const meld = (tekst, klasse = '') => { if (manual) { status.textContent = tekst; status.className = 'status ' + klasse; } };
+    meld('Søker etter oppdateringer …');
+    knapp.disabled = manual;
     try {
-        if (window.__TAURI__ && window.__TAURI__.updater) {
-            const update = await window.__TAURI__.updater.check();
-            if (update) {
-                console.log("Oppdatering funnet:", update);
-                if (manual && manualStatus) {
-                    manualStatus.textContent = `Ny versjon v${update.version} er tilgjengelig!`;
-                    manualStatus.style.color = "#22c55e";
-                }
-                if (notif) {
-                    if (notifMsg) notifMsg.textContent = `Ny versjon v${update.version} er tilgjengelig!`;
-                    if (notifSubMsg) notifSubMsg.textContent = 'Klikk for å laste ned og restarte automatisk.';
-                    if (progressContainer) progressContainer.style.display = 'none';
-                    if (progressBar) progressBar.style.width = '0%';
-                    notif.style.display = 'flex';
-                }
-                if (restartBtn) {
-                    restartBtn.disabled = false;
-                    restartBtn.innerHTML = '<i class="fas fa-sync-alt"></i> Oppdater nå';
-                    restartBtn.onclick = async () => {
-                        restartBtn.disabled = true;
-                        restartBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Forbereder...';
-                        if (progressContainer) progressContainer.style.display = 'block';
-                        if (notifSubMsg) notifSubMsg.textContent = 'Forbereder oppdatering...';
-
-                        // 1. Frigjør backend-prosesser slik at filer ikke er låst ved overskriving
-                        try {
-                            await invokeCommand('prepare_for_update');
-                        } catch (e) {
-                            console.warn("Kunne ikke kjøre prepare_for_update:", e);
-                        }
-
-                        let downloaded = 0;
-                        let contentLength = 0;
-
-                        try {
-                            await update.downloadAndInstall((event) => {
-                                switch (event.event) {
-                                    case 'Started':
-                                        contentLength = event.data.contentLength || 0;
-                                        if (progressContainer) progressContainer.style.display = 'block';
-                                        restartBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Laster ned...';
-                                        if (notifSubMsg) notifSubMsg.textContent = 'Laster ned...';
-                                        break;
-                                    case 'Progress':
-                                        downloaded += event.data.chunkLength;
-                                        if (contentLength > 0 && progressBar) {
-                                            const pct = Math.min(100, Math.round((downloaded / contentLength) * 100));
-                                            progressBar.style.width = `${pct}%`;
-                                            const mb = (downloaded / (1024 * 1024)).toFixed(1);
-                                            const totalMb = (contentLength / (1024 * 1024)).toFixed(1);
-                                            if (notifSubMsg) notifSubMsg.textContent = `Laster ned: ${pct}% (${mb}/${totalMb} MB)`;
-                                        }
-                                        break;
-                                    case 'Finished':
-                                        if (progressBar) progressBar.style.width = '100%';
-                                        if (notifSubMsg) notifSubMsg.textContent = 'Installerer og starter på nytt...';
-                                        restartBtn.innerHTML = '<i class="fas fa-check"></i> Installert!';
-                                        break;
-                                }
-                            });
-
-                            if (notifSubMsg) notifSubMsg.textContent = 'Starter på nytt...';
-                            await new Promise(r => setTimeout(r, 600));
-                            await invokeCommand('restart_app');
-                        } catch (err) {
-                            console.error("Oppdateringsfeil:", err);
-                            if (notifSubMsg) notifSubMsg.textContent = 'Feil: ' + (err.message || err);
-                            restartBtn.disabled = false;
-                            restartBtn.innerHTML = '<i class="fas fa-redo"></i> Prøv igjen';
-                        }
-                    };
-                }
-            } else {
-                if (manual && manualStatus) {
-                    manualStatus.textContent = "Du har allerede nyeste versjon!";
-                    manualStatus.style.color = "#43b581";
-                }
-            }
-        } else {
-            if (manual && manualStatus) {
-                manualStatus.textContent = "Oppdateringsfunksjon krever installert desktop-app.";
-                manualStatus.style.color = "#f59e0b";
-            }
+        const update = await window.__TAURI__.updater.check();
+        if (!update) meld('Du har den nyeste versjonen.', 'status-ok');
+        else {
+            meld(`Versjon ${update.version} er klar. Trykk «Oppdater nå» nede til høyre.`, 'status-ok');
+            if (manual || update.version !== utsattVersjon) visOppdatering(update);
         }
     } catch (e) {
-        console.error("Feil ved sjekk etter oppdatering:", e);
-        if (manual && manualStatus) {
-            manualStatus.textContent = "Feil ved sjekk: " + (e.message || e);
-            manualStatus.style.color = "#ef4444";
-        }
+        console.error('Feil ved sjekk etter oppdatering:', e);
+        meld('Fikk ikke sjekket. Er du på nett? Prøv igjen om litt.', 'status-feil');
     } finally {
-        if (manual && manualBtn) {
-            manualBtn.disabled = false;
-        }
+        knapp.disabled = false;
     }
 }
+// Mange lar programmet stå åpent i dagevis, så det sjekkes også underveis.
+setInterval(() => checkTauriUpdate(), 4 * 60 * 60 * 1000);
 
-document.getElementById('close-notification-btn')?.addEventListener('click', () => {
-    const notif = document.getElementById('notification');
-    if (notif) notif.style.display = 'none';
+document.getElementById('lisenstekster').addEventListener('toggle', async (e) => {
+    const pre = e.target.querySelector('pre');
+    if (!e.target.open || pre.textContent) return;
+    try {
+        const tekster = await Promise.all(['vendor/lisenser.txt', 'vendor/fonts/Inter-LICENSE.txt'].map(async f => (await fetch(f)).text()));
+        pre.textContent = tekster.join('\n' + '='.repeat(70) + '\n\nInter\n\n');
+    } catch (err) {
+        console.error(err);
+        pre.textContent = 'Kunne ikke hente lisenstekstene.';
+    }
 });
 
-document.getElementById('check-update-manual-btn')?.addEventListener('click', () => {
+document.getElementById('check-update-manual-btn').addEventListener('click', () => {
     checkTauriUpdate(true);
 });
-
 
 // ============================================================================
 // PERIODEPLAN – flere uker som deler innhold («levende kobling»).
@@ -2369,8 +2775,8 @@ let sistePeriodeInfo = null;     // { periodeId, startUke, sluttUke } for gjelde
 function periodeEditorInnhold() {
     return {
         tema: document.getElementById('tema-input').value || null,
-        aktivitet: quillAkt.root.innerHTML,
-        arbeidskrav: quillKrav.root.innerHTML
+        aktivitet: feltHtml(quillAkt),
+        arbeidskrav: feltHtml(quillKrav)
     };
 }
 
@@ -2378,10 +2784,8 @@ function apnePeriodeUkerModal(modus, startUke, sluttUke, periodeId) {
     if (!activeEditorFag) { showToast('Velg et fag først', true); return; }
     periodeUkerModus = modus;
     periodeEndrerId = periodeId || null;
-    const gjeldendeUke = parseInt(document.getElementById('uke-input').value) || getRealWeek();
-    document.getElementById('modal-periode-uker-tittel').innerHTML = (modus === 'endre' || modus === 'stabel')
-        ? '<i class="fas fa-layer-group" style="color:#818cf8;"></i> Endre uker for periodeplanen'
-        : '<i class="fas fa-layer-group" style="color:#818cf8;"></i> Lag periodeplan';
+    const gjeldendeUke = parseInt(document.getElementById('uke-input').value) || isoUke().uke;
+    document.getElementById('modal-periode-uker-tittel').textContent = (modus === 'endre' || modus === 'stabel') ? 'Endre periodeplan' : 'Lag periodeplan';
     // Valget mellom egne bokser og felles boks gis bare når en ny periodeplan lages.
     const beskrivelse = document.getElementById('periode-uker-beskrivelse');
     document.getElementById('periode-modus-valg').style.display = 'flex';
@@ -2391,13 +2795,12 @@ function apnePeriodeUkerModal(modus, startUke, sluttUke, periodeId) {
     document.getElementById('periode-uker-start').value = startUke || gjeldendeUke;
     document.getElementById('periode-uker-slutt').value = sluttUke || Math.min(gjeldendeUke + 3, 53);
     document.getElementById('periode-uker-status').textContent = '';
-    document.getElementById('modal-periode-uker').style.display = 'block';
+    document.getElementById('modal-periode-uker').style.display = 'grid';
 }
 
 // Forklarer hva et bytte av modus gjør med ukene som allerede har innhold.
 function oppdaterModusHint() {
     const hint = document.getElementById('periode-modus-hint');
-    if (!hint) return;
     const valgt = document.querySelector('input[name="periode-modus"]:checked')?.value;
     let tekst = '';
     if (periodeUkerModus === 'stabel' && valgt === 'delt') {
@@ -2421,12 +2824,7 @@ async function bekreftPeriodeUker() {
     if (!startUke || !sluttUke || startUke < 1 || sluttUke > 53) { status.textContent = 'Oppgi gyldige uker (1–53).'; return; }
     if (startUke > sluttUke) { status.textContent = 'Fra-uke kan ikke være etter til-uke.'; return; }
 
-    // Flush eventuell ulagret editor-tekst først, så DB-en er fersk.
-    if (autoSaveTimer || isEditorDirty) {
-        if (autoSaveTimer) clearTimeout(autoSaveTimer);
-        autoSaveTimer = null;
-        await utførLagring(true);
-    }
+    if (!await lagreUtestaende()) { status.textContent = 'Fikk ikke lagret det du har skrevet. Prøv igjen.'; return; }
 
     // Egne bokser per uke: ingen delt innhold, så ingen kollisjonssjekk. Eksisterende
     // innhold i ukene vises og kan redigeres i hver sin boks.
@@ -2462,8 +2860,8 @@ async function bekreftPeriodeUker() {
             p.fraStabel = true;
             p.innhold = {
                 tema: kilde.tema.value || null,
-                aktivitet: kilde.quillAkt.root.innerHTML,
-                arbeidskrav: kilde.quillKrav.root.innerHTML
+                aktivitet: feltHtml(kilde.quillAkt),
+                arbeidskrav: feltHtml(kilde.quillKrav)
             };
         }
         if (kollisjon && kollisjon.length > 0) {
@@ -2488,7 +2886,7 @@ function visPeriodeKollisjon(uker) {
         liste.appendChild(rad);
     });
     document.getElementById('modal-periode-uker').style.display = 'none';
-    document.getElementById('modal-periode-kollisjon').style.display = 'block';
+    document.getElementById('modal-periode-kollisjon').style.display = 'grid';
 }
 
 async function utforPeriode(p, overskrivUker) {
@@ -2548,17 +2946,20 @@ async function fjernStabelValg(fag, aar) {
 }
 
 // Standardmal for en tom uke, som i loadPlan: dagsoverskrifter for aktivitet og leksedager for arbeidskrav.
+// Tom linje mellom dagene kan slås av under Innstillinger → Skriving.
+function linjeEtterDag() { return innstillinger['tom_linje'] === 'nei' ? ' \n' : ' \n\n'; }
+
 function stabelMalAktivitet(quill, fag, cfg) {
     if (!fag || !fag.dager) return;
     fag.dager.forEach(d => {
         quill.insertText(quill.getLength() - 1, (cfg.days[d] || d) + ":", 'bold', true);
-        quill.insertText(quill.getLength() - 1, "\n\n");
+        quill.insertText(quill.getLength() - 1, linjeEtterDag(), 'bold', false);
     });
 }
 
-function stabelMalKrav(quill, fag, cfg, uke) {
+function stabelMalKrav(quill, fag, cfg, uke, aar) {
     if (!fag || !fag.leksedager) return;
-    const nesteUke = uke >= 52 ? 1 : uke + 1;
+    const nesteUke = flyttUke(uke, aar, 1).uke;
     const dayOrder = { "Mandag": 1, "Tirsdag": 2, "Onsdag": 3, "Torsdag": 4, "Fredag": 5, "Mandag (neste uke)": 6 };
     [...fag.leksedager].sort((a, b) => (dayOrder[a] || 99) - (dayOrder[b] || 99)).forEach(d => {
         const labelFunc = cfg.homeworkLabels[d];
@@ -2566,7 +2967,7 @@ function stabelMalKrav(quill, fag, cfg, uke) {
             : typeof labelFunc === 'string' ? labelFunc
             : "Til " + d.toLowerCase() + ":";
         quill.insertText(quill.getLength() - 1, label, 'bold', true);
-        quill.insertText(quill.getLength() - 1, "\n\n");
+        quill.insertText(quill.getLength() - 1, linjeEtterDag(), 'bold', false);
     });
 }
 
@@ -2574,22 +2975,9 @@ function byggStabelRad(uke, aar, plan, fag, cfg) {
     const rad = document.createElement('div');
     rad.className = 'editor-grid stabel-rad';
     rad.innerHTML = `
-        <div>
-            <div class="col-header col-uke">${cfg.editorHeaders.week}</div>
-            <div class="col-uke-content glass-panel"><div class="week-display-container"><h2>${uke}</h2></div></div>
-        </div>
-        <div>
-            <div class="col-header col-tema">${cfg.editorHeaders.topic}</div>
-            <textarea class="glass-input stabel-tema" spellcheck="false" autocomplete="off"></textarea>
-        </div>
-        <div>
-            <div class="col-header col-akt">${cfg.editorHeaders.activities}</div>
-            <div class="stabel-akt"></div>
-        </div>
-        <div>
-            <div class="col-header col-krav">${cfg.editorHeaders.homework}</div>
-            <div class="stabel-krav"></div>
-        </div>`;
+        <div class="k1"><div class="col-header">${cfg.editorHeaders.topic}</div><textarea class="tema stabel-tema" spellcheck="false" autocomplete="off" aria-label="${cfg.editorHeaders.topic}, uke ${uke}"></textarea></div>
+        <div class="k2"><div class="col-header">${cfg.editorHeaders.activities}</div><div class="stabel-akt"></div></div>
+        <div class="k3"><div class="col-header">${cfg.editorHeaders.homework}</div><div class="stabel-krav"></div></div>`;
 
     const temaEl = rad.querySelector('.stabel-tema');
     temaEl.placeholder = cfg.editorHeaders.topicPlaceholder;
@@ -2599,12 +2987,13 @@ function byggStabelRad(uke, aar, plan, fag, cfg) {
     const qK = new Quill(rad.querySelector('.stabel-krav'), quillOptions);
     klargjorLenkeEditor(qA); klargjorLenkeEditor(qK);
     qA.root.setAttribute('spellcheck', 'false'); qK.root.setAttribute('spellcheck', 'false');
-    setupEmojiPicker(qA); setupEmojiPicker(qK);
+    leggTilSettInnKnapper(qA); leggTilSettInnKnapper(qK);
+    flyttVerktoylinje(qA); flyttVerktoylinje(qK);
 
     if (plan && plan.aktivitet) qA.root.innerHTML = plan.aktivitet;
     else stabelMalAktivitet(qA, fag, cfg);
     if (plan && plan.arbeidskrav) qK.root.innerHTML = plan.arbeidskrav;
-    else stabelMalKrav(qK, fag, cfg, uke);
+    else stabelMalKrav(qK, fag, cfg, uke, aar);
 
     const r = { uke, aar, tema: temaEl, quillAkt: qA, quillKrav: qK, dirty: false };
     const merkEndret = () => { if (isLoadingData) return; r.dirty = true; triggerAutoSave(); };
@@ -2615,6 +3004,7 @@ function byggStabelRad(uke, aar, plan, fag, cfg) {
 }
 
 async function visStabelEditor(fagNavn, aar, fra, til) {
+    const gjelder = nyKjoring('plan');
     isLoadingData = true;
     try {
         const fag = currentFagData.find(f => f.navn === fagNavn);
@@ -2623,61 +3013,78 @@ async function visStabelEditor(fagNavn, aar, fra, til) {
         for (let u = fra; u <= til; u++) uker.push(u);
 
         const planer = await Promise.all(uker.map(u =>
-            invokeCommand('hent_plan', { uke: u, ar: aar, fag: fagNavn }).catch(() => null)));
+            invokeCommand('hent_plan', { uke: u, ar: aar, fag: fagNavn })));
 
-        // Brukeren kan ha byttet fag mens ukene ble hentet.
-        if (document.getElementById('fag-select')?.value !== fagNavn) return;
+        if (!gjelder()) return;
 
+        fjernStabelVerktoy();
         stabelState = { fag: fagNavn, aar, fra, til };
         stabelRader = [];
         const beholder = document.getElementById('stabel-editor');
         beholder.innerHTML = '';
         uker.forEach((u, i) => {
             const { rad, r } = byggStabelRad(u, aar, planer[i], fag, cfg);
-            beholder.appendChild(rad);
+            const strek = document.createElement('div');
+            strek.className = 'stabel-uke';
+            strek.textContent = `${cfg.editorHeaders.week} ${u}`;
+            beholder.append(strek, rad);
             stabelRader.push(r);
         });
 
         beholder.style.display = '';
         document.getElementById('editor-grid-enkel').style.display = 'none';
+        visVerktoylinje(stabelRader[0].quillAkt);
         // Knapper som bare gjelder én uke skjules mens flere uker redigeres.
-        ['sist-uke-btn', 'nullstill-uke-btn', 'share-btn', 'import-modal-btn'].forEach(id => {
-            const el = document.getElementById(id);
-            if (el) el.style.display = 'none';
-        });
+        ['sist-uke-btn', 'mer-meny'].forEach(id => { document.getElementById(id).style.display = 'none'; });
+        document.getElementById('editor-uke').classList.add('last');
         document.getElementById('stabel-banner-tekst').textContent =
             `Periodeplan: egne bokser for uke ${fra}–${til}. Hver uke lagres for seg.`;
-        document.getElementById('stabel-banner').style.display = 'flex';
+        document.getElementById('stabel-chip-tekst').textContent = `Periodeplan uke ${fra}–${til}`;
+        document.getElementById('stabel-banner').style.display = '';
 
         activeEditorFag = fagNavn;
         activeEditorUke = String(fra);
         activeEditorAar = String(aar);
         document.getElementById('uke-input').value = fra;
-        document.getElementById('uke-display').textContent = fra;
         // Egne bokser erstatter en eventuell felles-boks-banner (f.eks. rett etter «Vis alle uker under hverandre»).
         oppdaterPeriodeBanner(null);
-    } finally {
-        setTimeout(() => {
-            isLoadingData = false;
-            isEditorDirty = false;
-            stabelRader.forEach(r => { r.dirty = false; });
-        }, 100);
+        document.getElementById('uke-display').textContent = `${fra}–${til}`;
+        document.querySelector('#editor-uke .uke-merke').textContent = '';
+        document.querySelector('#editor-uke .uke-dato').textContent = ukeDatoer(fra, aar, til);
+        ferdigLastet(...stabelRader.flatMap(r => [r.quillAkt, r.quillKrav]));
+    } catch (e) {
+        if (!gjelder()) return;
+        console.error(e);
+        skjulStabelEditor();
+        ferdigLastet(quillAkt, quillKrav);
+        activeEditorFag = null;
+        sperrFelter(true);
+        settLagretStatus('feil');
+        showToast('Kunne ikke hente periodeplanen', true);
     }
 }
 
+// Verktøylinjene til ukeradene ligger øverst i arket og må fjernes sammen med radene.
+function fjernStabelVerktoy() {
+    stabelRader.forEach(r => [r.quillAkt, r.quillKrav].forEach(q => q.getModule('toolbar').container.remove()));
+}
+
 function skjulStabelEditor() {
+    if (stabelRader.length > 0) {
+        fjernStabelVerktoy();
+        visVerktoylinje(quillAkt);
+    }
     stabelState = null;
     stabelRader = [];
     const beholder = document.getElementById('stabel-editor');
-    if (beholder) { beholder.innerHTML = ''; beholder.style.display = 'none'; }
+    beholder.innerHTML = '';
+    beholder.style.display = 'none';
     const enkel = document.getElementById('editor-grid-enkel');
-    if (enkel) enkel.style.display = '';
-    ['sist-uke-btn', 'nullstill-uke-btn', 'share-btn', 'import-modal-btn'].forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.style.display = '';
-    });
+    enkel.style.display = '';
+    ['sist-uke-btn', 'mer-meny'].forEach(id => { document.getElementById(id).style.display = ''; });
+    document.getElementById('editor-uke').classList.remove('last');
     const banner = document.getElementById('stabel-banner');
-    if (banner) banner.style.display = 'none';
+    banner.style.display = 'none';
 }
 
 async function aktiverStabel(fag, aar, fra, til) {
@@ -2689,83 +3096,62 @@ async function aktiverStabel(fag, aar, fra, til) {
 async function avsluttStabel() {
     if (!stabelState) return;
     const { fag, aar } = stabelState;
-    if (autoSaveTimer || isEditorDirty) {
-        if (autoSaveTimer) clearTimeout(autoSaveTimer);
-        autoSaveTimer = null;
-        await utførLagring(true);
-    }
+    if (!await lagreUtestaende()) return;
     await fjernStabelValg(fag, aar);
     skjulStabelEditor();
     await loadPlan();
 }
 
-async function lagreStabelRader(erAutolagring) {
-    if (!stabelState) return;
+async function lagreStabelRader() {
     const fag = stabelState.fag;
-    const btn = document.getElementById('lagre-btn');
-    if (!erAutolagring && btn) { btn.textContent = "Lagrer..."; btn.disabled = true; }
-    try {
-        for (const r of stabelRader) {
-            if (!r.dirty) continue;
-            const payload = {
+    for (const r of stabelRader.filter(r => r.dirty)) {
+        r.dirty = false;
+        try {
+            await lagreUke({
                 uke: r.uke, ar: r.aar, fag,
                 tema: r.tema.value,
-                aktivitet: r.quillAkt.root.innerHTML,
-                arbeidskrav: r.quillKrav.root.innerHTML
-            };
-            await invokeCommand('lagre_plan', payload);
-            try {
-                await invokeCommand('propager_til_periode', { ...payload });
-            } catch (e) { console.error('Kunne ikke propagere til periodeplan:', e); }
-            r.dirty = false;
-        }
-        isEditorDirty = false;
-        if (!erAutolagring) showToast('Periodeplan lagret');
-        if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null; }
-    } catch (e) {
-        showToast('Feil ved lagring', true);
-    } finally {
-        if (!erAutolagring && btn) {
-            btn.innerHTML = '<i class="fas fa-save"></i> Lagre';
-            btn.disabled = false;
+                aktivitet: feltHtml(r.quillAkt),
+                arbeidskrav: feltHtml(r.quillKrav)
+            });
+        } catch (e) {
+            r.dirty = true;
+            throw e;
         }
     }
 }
 
-document.getElementById('stabel-endre-btn')?.addEventListener('click', () => {
+document.getElementById('stabel-endre-btn').addEventListener('click', () => {
     if (stabelState) apnePeriodeUkerModal('stabel', stabelState.fra, stabelState.til);
 });
-document.getElementById('stabel-delt-btn')?.addEventListener('click', () => {
+document.getElementById('stabel-delt-btn').addEventListener('click', () => {
     if (!stabelState) return;
     apnePeriodeUkerModal('stabel', stabelState.fra, stabelState.til);
     document.querySelector('input[name="periode-modus"][value="delt"]').checked = true;
     oppdaterModusHint();
 });
-document.getElementById('stabel-avslutt-btn')?.addEventListener('click', avsluttStabel);
+document.getElementById('stabel-avslutt-btn').addEventListener('click', avsluttStabel);
 
 function oppdaterPeriodeBanner(info) {
     const banner = document.getElementById('periode-banner');
-    if (!banner) return;
     sistePeriodeInfo = info || null;
 
-    // Uke-kolonnen viser intervallet (ikke «neste uke») når boksen gjelder flere uker.
+    // Uka vises som intervall når boksen gjelder flere uker.
     const ukeDisplay = document.getElementById('uke-display');
-    if (ukeDisplay) {
-        if (info) {
-            ukeDisplay.textContent = `${info.startUke}–${info.sluttUke}`;
-            ukeDisplay.classList.add('uke-intervall');
-            const ukeLabel = document.getElementById('uke-label');
-            if (ukeLabel) ukeLabel.textContent = '';
-        } else {
-            ukeDisplay.classList.remove('uke-intervall');
-            if (activeEditorUke) ukeDisplay.textContent = activeEditorUke;
-        }
+    if (info) {
+        ukeDisplay.textContent = `${info.startUke}–${info.sluttUke}`;
+    } else {
+        if (activeEditorUke) ukeDisplay.textContent = activeEditorUke;
     }
+    const valgt = lesUke('');
+    document.querySelector('#editor-uke .uke-dato').textContent = info
+        ? ukeDatoer(info.startUke, valgt.aar, info.sluttUke)
+        : ukeDatoer(valgt.uke, valgt.aar);
 
     if (!info) { banner.style.display = 'none'; return; }
     document.getElementById('periode-banner-tekst').textContent =
-        `Periodeplan for uke ${info.startUke}–${info.sluttUke}. Det du skriver her gjelder alle ukene i intervallet.`;
-    banner.style.display = 'flex';
+        `Periodeplan for uke ${info.startUke}–${info.sluttUke}. Det du skriver, gjelder alle ukene.`;
+    document.getElementById('periode-chip-tekst').textContent = `Periodeplan uke ${info.startUke}–${info.sluttUke}`;
+    banner.style.display = '';
 }
 
 function apnePeriodeFrakoblingModal() {
@@ -2773,7 +3159,7 @@ function apnePeriodeFrakoblingModal() {
     document.getElementById('periode-frakobling-uke').textContent = activeEditorUke;
     document.getElementById('periode-frakobling-intervall').textContent =
         `${sistePeriodeInfo.startUke}–${sistePeriodeInfo.sluttUke}`;
-    document.getElementById('modal-periode-frakobling').style.display = 'block';
+    document.getElementById('modal-periode-frakobling').style.display = 'grid';
 }
 
 async function utforFrakobling(kommando, args, melding) {
@@ -2788,7 +3174,7 @@ async function utforFrakobling(kommando, args, melding) {
     }
 }
 
-document.getElementById('periodeplan-btn')?.addEventListener('click', () => {
+document.getElementById('periodeplan-btn').addEventListener('click', () => {
     if (stabelState) {
         apnePeriodeUkerModal('stabel', stabelState.fra, stabelState.til);
     } else if (sistePeriodeInfo) {
@@ -2797,17 +3183,13 @@ document.getElementById('periodeplan-btn')?.addEventListener('click', () => {
         apnePeriodeUkerModal('ny');
     }
 });
-document.getElementById('periode-stabel-btn')?.addEventListener('click', async () => {
+document.getElementById('periode-stabel-btn').addEventListener('click', async () => {
     if (!sistePeriodeInfo || !activeEditorFag) return;
     const { periodeId, startUke, sluttUke } = sistePeriodeInfo;
     if (sluttUke - startUke + 1 > STABEL_MAKS_UKER) { showToast(`Maks ${STABEL_MAKS_UKER} uker om gangen`, true); return; }
     const fag = activeEditorFag;
     const aar = Number(activeEditorAar);
-    if (autoSaveTimer || isEditorDirty) {
-        if (autoSaveTimer) clearTimeout(autoSaveTimer);
-        autoSaveTimer = null;
-        await utførLagring(true);
-    }
+    if (!await lagreUtestaende()) return;
     try {
         await invokeCommand('koble_fra_periode', { fag, ar: aar, periodeId });
     } catch (e) {
@@ -2818,61 +3200,165 @@ document.getElementById('periode-stabel-btn')?.addEventListener('click', async (
     oppdaterPeriodeBanner(null);
     await aktiverStabel(fag, aar, startUke, sluttUke);
 });
-document.getElementById('periode-endre-btn')?.addEventListener('click', () => {
+document.getElementById('periode-endre-btn').addEventListener('click', () => {
     if (sistePeriodeInfo) apnePeriodeUkerModal('endre', sistePeriodeInfo.startUke, sistePeriodeInfo.sluttUke, sistePeriodeInfo.periodeId);
 });
-document.getElementById('periode-koble-fra-btn')?.addEventListener('click', apnePeriodeFrakoblingModal);
-document.getElementById('periode-frakobling-avbryt-btn')?.addEventListener('click', () => {
+document.getElementById('periode-koble-fra-btn').addEventListener('click', apnePeriodeFrakoblingModal);
+document.getElementById('periode-frakobling-avbryt-btn').addEventListener('click', () => {
     document.getElementById('modal-periode-frakobling').style.display = 'none';
 });
-document.getElementById('periode-frakobling-en-btn')?.addEventListener('click', () => {
+document.getElementById('periode-frakobling-en-btn').addEventListener('click', () => {
     utforFrakobling('los_uke_fra_periode',
         { fag: activeEditorFag, ar: Number(activeEditorAar), uke: Number(activeEditorUke) },
         `Uke ${activeEditorUke} er tatt ut av periodeplanen`);
 });
-document.getElementById('periode-frakobling-alle-btn')?.addEventListener('click', () => {
+document.getElementById('periode-frakobling-alle-btn').addEventListener('click', () => {
     if (!sistePeriodeInfo) return;
     utforFrakobling('koble_fra_periode',
         { fag: activeEditorFag, ar: Number(activeEditorAar), periodeId: sistePeriodeInfo.periodeId },
         'Periodeplanen er oppløst');
 });
-document.getElementById('periode-uker-avbryt-btn')?.addEventListener('click', () => {
+document.getElementById('periode-uker-avbryt-btn').addEventListener('click', () => {
     document.getElementById('modal-periode-uker').style.display = 'none';
 });
-document.getElementById('periode-uker-ok-btn')?.addEventListener('click', bekreftPeriodeUker);
-document.getElementById('periode-kollisjon-avbryt-btn')?.addEventListener('click', () => {
+document.getElementById('periode-uker-ok-btn').addEventListener('click', bekreftPeriodeUker);
+document.getElementById('periode-kollisjon-avbryt-btn').addEventListener('click', () => {
     document.getElementById('modal-periode-kollisjon').style.display = 'none';
     periodePendingUker = null;
 });
-document.getElementById('periode-kollisjon-alle-btn')?.addEventListener('click', () => {
+document.getElementById('periode-kollisjon-alle-btn').addEventListener('click', () => {
     document.querySelectorAll('#periode-kollisjon-liste input[type="checkbox"]').forEach(cb => cb.checked = true);
 });
-document.getElementById('periode-kollisjon-bekreft-btn')?.addEventListener('click', () => {
+document.getElementById('periode-kollisjon-bekreft-btn').addEventListener('click', () => {
     if (!periodePendingUker) return;
     const valgte = [...document.querySelectorAll('#periode-kollisjon-liste input[type="checkbox"]:checked')].map(cb => Number(cb.value));
     utforPeriode(periodePendingUker, valgte);
     periodePendingUker = null;
 });
 
-async function initApp() {
-    initDate();
-    await lastInnstillinger();
-    if (window.__TAURI__ && window.__TAURI__.app) {
-        try {
-            const ver = await window.__TAURI__.app.getVersion();
-            const badge = document.getElementById('app-version-badge');
-            const sidebarVer = document.getElementById('sidebar-version');
-            if (badge) badge.textContent = `v${ver}`;
-            if (sidebarVer) sidebarVer.textContent = `v${ver}`;
-            await maybeShowWhatsNew(ver);
-        } catch (e) { }
+/* ---------- Utseende og skriving ----------
+   Valgene ligger i databasen (innstillinger). Utgaven speiles i localStorage, så index.html kan sette den før
+   siden tegnes. */
+const VALG_STANDARD = { utgave: 'lys', tekst: 'vanlig', tom_linje: 'ja', verktoy: 'ja' };
+function valg(navn) { return innstillinger[navn] || VALG_STANDARD[navn]; }
+const morkWindows = matchMedia('(prefers-color-scheme: dark)');
+
+function brukValg() {
+    const utgave = valg('utgave');
+    const mork = utgave === 'mork' || (utgave === 'win' && morkWindows.matches);
+    document.documentElement.dataset.theme = mork ? 'fjordnatt' : 'fjord';
+    document.documentElement.dataset.tekst = valg('tekst');
+    try { localStorage.setItem('ukeplan_utgave', utgave); } catch (e) { }
+    document.getElementById('verktoy').style.display = valg('verktoy') === 'nei' ? 'none' : '';
+    document.getElementById('valg-tom-linje').checked = valg('tom_linje') !== 'nei';
+    document.getElementById('valg-verktoy').checked = valg('verktoy') !== 'nei';
+    document.querySelectorAll('.segrad .btn').forEach(b => b.setAttribute('aria-pressed', valg(b.parentElement.dataset.valg) === b.dataset.verdi));
+}
+morkWindows.addEventListener('change', brukValg);
+function settValg(navn, verdi) { settInnstilling(navn, verdi); brukValg(); }
+document.querySelectorAll('.segrad .btn').forEach(b => b.addEventListener('click', () => settValg(b.parentElement.dataset.valg, b.dataset.verdi)));
+document.getElementById('valg-tom-linje').addEventListener('change', (e) => settValg('tom_linje', e.target.checked ? 'ja' : 'nei'));
+document.getElementById('valg-verktoy').addEventListener('change', (e) => settValg('verktoy', e.target.checked ? 'ja' : 'nei'));
+
+/* ---------- Oppstart ----------
+   Programmet åpnes først når databasen er funnet. Er det ingen database ennå, velger læreren hvor planene skal
+   ligge. Er databasen borte (for eksempel fordi OneDrive ikke har startet), sier vi fra og venter på den. */
+let databaseVakt = null;
+
+function visOppstart(status, nyStart = status.tilstand === 'ny') {
+    const rot = document.getElementById('oppstart');
+    const kort = (ikonNavn, tittel, tekst, handling, merke = '') => ({ ikonNavn, tittel, tekst, handling, merke });
+    const velg = sti => () => brukDatabase(sti);
+    const finnFil = kort('dir', 'Jeg har en database fra før', 'Finn filen du har brukt tidligere, for eksempel på en annen disk.', async () => {
+        const sti = await invokeCommand('open_db_dialog');
+        if (sti) await brukDatabase(sti);
+    });
+    let tittel, tekst, valgene, merknad = '';
+
+    if (nyStart) {
+        tittel = 'Hvor vil du lagre ukeplanene?';
+        tekst = 'Du kan endre dette senere under Innstillinger → Database.';
+        valgene = status.onedrive.map((o, i) => o.finnes
+            ? kort('cloud', 'Fortsett med ukeplanene i OneDrive', `Fant ukeplaner i «${o.navn}».`, velg(o.sti), 'Anbefalt')
+            : kort('cloud', 'Lagre i OneDrive', `Planene lagres i «${o.navn}» og er trygge selv om PC-en krasjer.`, velg(o.sti), i === 0 && !status.onedrive.some(x => x.finnes) ? 'Anbefalt' : ''));
+        // En database som allerede finnes, står øverst.
+        valgene.sort((a, b) => (b.merke ? 1 : 0) - (a.merke ? 1 : 0));
+        valgene.push(status.lokalFinnes
+            ? kort('pc', 'Bruk ukeplanene på denne PC-en', 'Det ligger ukeplaner lagret her fra før.', velg(status.lokalSti))
+            : kort('pc', 'Lagre på denne PC-en', 'Planene ligger bare her. Krasjer PC-en, kan de bli borte.', velg(status.lokalSti)));
+        valgene.push(finnFil);
+        if (status.onedrive.length === 0) merknad = 'Fant ikke OneDrive på denne PC-en. Vil du ha planene der, logger du inn på OneDrive i Windows først og åpner programmet på nytt.';
+        if (status.tilstand !== 'ny') valgene.push(kort('undo', 'Tilbake', 'Vent på databasen du har brukt til nå.', () => visOppstart(status)));
+    } else {
+        tittel = status.tilstand === 'feil' ? 'Får ikke åpnet ukeplanene' : 'Finner ikke ukeplanene';
+        tekst = 'Planene er ikke slettet av programmet. Ligger de i OneDrive, kan det hende at OneDrive ikke har startet ennå. Programmet prøver igjen av seg selv og åpner planene når filen er klar.';
+        valgene = [{ ...finnFil, tittel: 'Finn filen', tekst: 'Velg databasen selv hvis den er flyttet.' }];
+        if (status.lokalFinnes) valgene.push(kort('pc', 'Åpne ukeplanene på denne PC-en', 'Det ligger også en database lagret her.', velg(status.lokalSti)));
+        valgene.push(kort('plus', 'Velg et nytt sted', 'Start med en ny database, eller bruk en annen.', () => visOppstart(status, true)));
+        merknad = status.feil ? `Feilmelding: ${status.feil}` : '';
     }
+
+    rot.innerHTML = `<div><h2>${tittel}</h2><p class="mut">${tekst}</p></div>${!nyStart && status.sti ? `<div class="db-path-display">${escHtml(status.sti)}</div>` : ''}<div class="liste"></div><p class="mut">${escHtml(merknad)}</p><p class="status status-feil" role="alert"></p>`;
+    valgene.forEach(v => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'oppstart-valg';
+        b.innerHTML = `${ikon(v.ikonNavn)}<span><b>${escHtml(v.tittel)}</b><span class="mut">${escHtml(v.tekst)}</span></span>${v.merke ? `<span class="chip">${v.merke}</span>` : ''}`;
+        b.onclick = v.handling;
+        rot.querySelector('.liste').appendChild(b);
+    });
+    document.body.classList.add('i-oppstart');
+
+    clearInterval(databaseVakt);
+    if (status.tilstand !== 'ny') databaseVakt = setInterval(async () => {
+        if ((await invokeCommand('db_status')).tilstand === 'klar') startProgram();
+    }, 3000);
+}
+
+async function brukDatabase(sti) {
+    try {
+        await invokeCommand('set_db_path', { path: sti });
+        await startProgram();
+    } catch (e) {
+        console.error(e);
+        document.querySelector('#oppstart .status').textContent = `Fikk ikke åpnet databasen her. Prøv et annet sted. (${e})`;
+    }
+}
+
+let programStartet = false;
+async function startProgram() {
+    if (programStartet) return;
+    programStartet = true;
+    clearInterval(databaseVakt);
+    document.body.classList.remove('i-oppstart');
+    updateDbPathDisplay();
+    await lastInnstillinger();
+    brukValg();
+    lastVisningsvalg();
     try {
         await loadSubjects();
-        checkTauriUpdate();
     } catch (e) {
-        console.error("Feil ved oppstart:", e);
+        console.error('Feil ved oppstart:', e);
+        showToast('Kunne ikke hente fagene', true);
     }
+    await visNyttEtterOppdatering();
+}
+
+let startTilstand = '';
+async function initApp() {
+    initSchoolYears();
+    initDate();
+    const status = await invokeCommand('db_status');
+    startTilstand = status.tilstand;
+    if (status.tilstand === 'klar') await startProgram();
+    else visOppstart(status);
+
+    try {
+        const ver = await window.__TAURI__.app.getVersion();
+        document.getElementById('app-version-badge').textContent = `v${ver}`;
+        document.getElementById('sidebar-version').textContent = `v${ver}`;
+    } catch (e) { console.error(e); }
+    checkTauriUpdate();
 }
 
 initApp();
