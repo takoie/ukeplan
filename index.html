@@ -61,12 +61,6 @@
         <symbol id="i-ut" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></symbol>
     </svg>
 
-    <div id="floating-window-controls">
-        <button type="button" class="control-btn" id="min-btn" title="Minimer" aria-label="Minimer"><svg class="i" aria-hidden="true"><use href="#i-min"/></svg></button>
-        <button type="button" class="control-btn" id="max-btn" title="Maksimer" aria-label="Maksimer"><svg class="i" aria-hidden="true"><use href="#i-max"/></svg></button>
-        <button type="button" class="control-btn" id="close-btn" title="Lukk" aria-label="Lukk"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
-    </div>
-
     <div id="notification" role="status">
         <div class="varsel-topp">
             <svg class="i" aria-hidden="true"><use href="#i-imp"/></svg>
@@ -98,6 +92,13 @@
             <button type="button" class="nb menu-item" id="menu-settings" onclick="switchView(sisteInnstilling)"><svg class="i" aria-hidden="true"><use href="#i-gear"/></svg><span>Innstillinger</span></button>
         </nav>
     </header>
+
+    <!-- Må stå etter .head: Windows regner ut draområdet i dokumentrekkefølge, så toppmenyen ellers dekker knappene. -->
+    <div id="floating-window-controls">
+        <button type="button" class="control-btn" id="min-btn" title="Minimer" aria-label="Minimer"><svg class="i" aria-hidden="true"><use href="#i-min"/></svg></button>
+        <button type="button" class="control-btn" id="max-btn" title="Maksimer" aria-label="Maksimer"><svg class="i" aria-hidden="true"><use href="#i-max"/></svg></button>
+        <button type="button" class="control-btn" id="close-btn" title="Lukk" aria-label="Lukk"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
 
     <section class="oppstart" id="oppstart" aria-live="polite"></section>
 
