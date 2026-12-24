@@ -1,7 +1,6 @@
 //! Windows legger fil-dialogene der det selv vil, i maksimert vindu gjerne øverst til venstre på skjermen.
 //! `sentrer_neste` flytter dialogen som åpnes for vinduet, til midten av det.
 
-#[cfg(windows)]
 pub fn sentrer_neste(window: &tauri::Window) {
     use std::time::{Duration, Instant};
 
@@ -28,10 +27,6 @@ pub fn sentrer_neste(window: &tauri::Window) {
     });
 }
 
-#[cfg(not(windows))]
-pub fn sentrer_neste(_window: &tauri::Window) {}
-
-#[cfg(windows)]
 mod win {
     #[repr(C)]
     #[derive(Default)]

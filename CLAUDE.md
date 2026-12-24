@@ -13,3 +13,7 @@ Dersom du oppretter nye filer, sletter moduler eller gjør vesentlige endringer 
 
 ```powershell
 graphify . --code-only; graphify cluster-only .
+```
+
+### 3. Release
+Når brukeren ber om en ny release, følg `RELEASE.md`. Releaser bygges lokalt, aldri via GitHub Actions.

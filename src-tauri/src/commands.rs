@@ -1,4 +1,4 @@
-use crate::db::{self, Fag, Plan, PlanForrige, TidslinjeItem};
+use crate::db::{self, Fag, Plan, TidslinjeItem};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -52,27 +52,7 @@ pub fn move_db(path: String, bare_ny: Option<bool>) -> Result<(), String> {
 #[tauri::command]
 pub fn open_export_folder() -> Result<(), String> {
     let dir = db::get_export_dir();
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("explorer")
-            .arg(&dir)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(&dir)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(&dir)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-    }
+    std::process::Command::new("explorer").arg(&dir).spawn().map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -137,6 +117,15 @@ pub fn lagre_nytt_fag(
     Ok(())
 }
 
+/// Fagene som står på `sprak`, følger heretter språket i programmet («auto»).
+#[tauri::command]
+pub fn la_fag_folge_programmet(sprak: String) -> Result<(), String> {
+    let conn = db::get_connection().map_err(|e| e.to_string())?;
+    conn.execute("UPDATE fag SET sprak='auto' WHERE sprak=?1", params![sprak])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[tauri::command]
 pub fn endre_navn_fag(gammelt_navn: String, nytt_navn: String) -> Result<(), String> {
     let conn = db::get_connection().map_err(|e| e.to_string())?;
@@ -192,8 +181,9 @@ pub struct EksportResultat {
     pub path: String,
 }
 
+/// sprak: språket faget vises på nå. Skrives i filen, for «auto» kan bety noe annet hos den som importerer.
 #[tauri::command]
-pub fn eksporter_fag(navn: String) -> Result<EksportResultat, String> {
+pub fn eksporter_fag(navn: String, sprak: String) -> Result<EksportResultat, String> {
     let conn = db::get_connection().map_err(|e| e.to_string())?;
     let fag: Option<Fag> = conn
         .query_row(
@@ -203,7 +193,8 @@ pub fn eksporter_fag(navn: String) -> Result<EksportResultat, String> {
         )
         .optional()
         .map_err(|e| e.to_string())?;
-    let fag = fag.ok_or_else(|| "Fant ikke fag".to_string())?;
+    let mut fag = fag.ok_or_else(|| "Fant ikke fag".to_string())?;
+    fag.sprak = sprak;
 
     let mut stmt = conn
         .prepare("SELECT id, uke, år, fag, tema, aktivitet, arbeidskrav FROM planer WHERE fag=?1")
@@ -322,7 +313,7 @@ pub fn hent_plan(uke: i64, ar: i64, fag: String) -> Result<Option<Plan>, String>
 }
 
 #[tauri::command]
-pub fn hent_forrige_plan(uke: i64, ar: i64, fag: String) -> Result<Option<PlanForrige>, String> {
+pub fn hent_forrige_plan(uke: i64, ar: i64, fag: String) -> Result<Option<Plan>, String> {
     let conn = db::get_connection().map_err(|e| e.to_string())?;
     // Nyeste plan med innhold før den valgte uka. Uka rett før kan være ferie (f.eks. uke 53).
     let mut stmt = conn
@@ -335,16 +326,7 @@ pub fn hent_forrige_plan(uke: i64, ar: i64, fag: String) -> Result<Option<PlanFo
     for rad in rader {
         let p = rad.map_err(|e| e.to_string())?;
         if har_reelt_innhold(&p.tema, &p.aktivitet, &p.arbeidskrav) {
-            return Ok(Some(PlanForrige {
-                visnings_uke: p.uke,
-                id: p.id,
-                uke: p.uke,
-                ar: p.ar,
-                fag: p.fag,
-                tema: p.tema,
-                aktivitet: p.aktivitet,
-                arbeidskrav: p.arbeidskrav,
-            }));
+            return Ok(Some(p));
         }
     }
     Ok(None)
@@ -526,7 +508,7 @@ fn har_reelt_innhold(
     for felt in [aktivitet, arbeidskrav] {
         let Some(html) = felt else { continue };
         let lav = html.to_lowercase();
-        if lav.contains("<img") {
+        if lav.contains("<img") || lav.contains("ql-formula") {
             return true;
         }
         let ren = fjern_alle_tagger(&fjern_tag_par(&lav, "strong"))
@@ -539,8 +521,6 @@ fn har_reelt_innhold(
     false
 }
 
-/// Intervallet (min/maks uke) og id-en for perioden en gitt uke tilhører.
-/// Brukes til banneret i ukeeditoren. Returnerer None hvis uka ikke er koblet.
 #[tauri::command]
 pub fn hent_innstillinger() -> Result<std::collections::HashMap<String, String>, String> {
     let conn = db::get_connection().map_err(|e| e.to_string())?;
@@ -577,6 +557,8 @@ pub fn slett_innstilling(nokkel: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Intervallet (min/maks uke) og id-en for perioden en gitt uke tilhører.
+/// Brukes til banneret i ukeeditoren. Returnerer None hvis uka ikke er koblet.
 #[tauri::command]
 pub fn hent_periode_for_uke(
     fag: String,

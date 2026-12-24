@@ -1,13 +1,6 @@
+*.db
 node_modules
 dist
-build
-ukeplaner_v3.db
-ukeplaner_database.db
-README.md
-ikon.png
-convert.py
-.venv
-old-electron-builds
 src-tauri/target
 src-tauri/target_build
 src-tauri/gen/schemas

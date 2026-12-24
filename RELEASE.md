@@ -41,7 +41,7 @@ Kjør i terminalen:
 npm run build:exe
 ```
 
-Dette klargjør ikoner og ressurser, kompilerer Tauri/Rust-koden (inkludert det innebygde SQLite-databaselaget), signerer med nøkkelen fra `~/.tauri-keys/` og genererer:
+Dette lukker programmet hvis det kjører, klargjør `dist/`, kompilerer Tauri/Rust-koden (inkludert det innebygde SQLite-databaselaget), signerer med nøkkelen fra `~/.tauri-keys/` og genererer:
 - `src-tauri/target_build/release/bundle/nsis/UkeplanLager_<VERSJON>_x64-setup.exe` (NSIS-installer)
 - `src-tauri/target_build/release/bundle/nsis/UkeplanLager_<VERSJON>_x64-setup.exe.sig` (kryptografisk signatur)
 - `latest.json` (kopiert til rotmappen for sømløs in-app-oppdatering)
@@ -75,17 +75,4 @@ graphify . --code-only; graphify cluster-only .
 
 ---
 
-## ⚠️ GitHub Actions-workflowen kjører ikke lenger automatisk
-Repoet har en CI-workflow ([`.github/workflows/release.yml`](.github/workflows/release.yml)) som tidligere trigget automatisk ved push av en `v*`-tag eller push til `main`. Den feilet alltid på signeringssteget fordi `TAURI_SIGNING_PRIVATE_KEY` ikke er satt som GitHub Secret i repoet (bekreftet på både `v2.6.0`- og `v2.7.0`-kjøringene), så den automatiske triggeren er fjernet — workflowen kjører nå **kun manuelt** (`workflow_dispatch`, via Actions-fanen eller `gh workflow run`). Releaser publiseres via steg 2–3 over.
-
-Hvis CI-signering ønskes senere, må disse legges inn under repoets **Settings → Secrets and variables → Actions**, og den automatiske triggeren kan legges tilbake i workflow-filen:
-- `TAURI_SIGNING_PRIVATE_KEY` — innholdet i `~/.tauri-keys/ukeplanlager_updater.key`
-- `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` — innholdet i `~/.tauri-keys/ukeplanlager_updater.password.txt`
-
----
-
-## 💡 Hjelp fra AI Agent
-Du kan når som helst bare be agenten:
-> *"Lag en ny release v2.7.1, bygg exe og push til GitHub"*
-
-Agenten vil automatisk følge instruksene definert i [`.agents/rules/release-guide.md`](file:///.agents/rules/release-guide.md).
+Releaser bygges og publiseres lokalt med stegene over, ikke via GitHub Actions.

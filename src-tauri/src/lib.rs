@@ -39,12 +39,12 @@ fn open_db_dialog(app: AppHandle, window: Window) -> Option<String> {
 }
 
 #[tauri::command(async)]
-fn save_db_dialog(app: AppHandle, window: Window) -> Option<String> {
+fn save_db_dialog(app: AppHandle, window: Window, tittel: String) -> Option<String> {
     dialog::sentrer_neste(&window);
     let file = app.dialog()
         .file()
         .set_parent(&window)
-        .set_title("Opprett ny database")
+        .set_title(tittel)
         .set_file_name("ukeplaner_database.db")
         .add_filter("Database", &["db"])
         .blocking_save_file();
@@ -79,6 +79,7 @@ pub fn run() {
             commands::open_export_folder,
             commands::hent_fag,
             commands::lagre_nytt_fag,
+            commands::la_fag_folge_programmet,
             commands::endre_navn_fag,
             commands::slett_fag,
             commands::eksporter_fag,

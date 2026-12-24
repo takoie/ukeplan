@@ -1,6 +1,47 @@
 {
   "versions": [
     {
+      "version": "3.1.0",
+      "date": "2026-12-24",
+      "entries": [
+        {
+          "type": "Nyhet",
+          "title": "Velg språk for hele programmet",
+          "description": "Under Innstillinger → Språk kan du velge bokmål, nynorsk, engelsk, spansk, tysk eller fransk. Da vises menyer, meldinger og ukeplaner på det språket."
+        },
+        {
+          "type": "Nyhet",
+          "title": "Eget språk for et fag",
+          "description": "Fagene følger språket i programmet, men du kan velge et annet på hvert fag under Mine fag. En tysklærer kan ha alt på tysk og historie på bokmål."
+        },
+        {
+          "type": "Nyhet",
+          "title": "Fransk",
+          "description": "Ukeplanene kan nå også lages på fransk."
+        },
+        {
+          "type": "Forbedring",
+          "title": "Knappene i Planlegger ligger øverst",
+          "description": "Sist uke, periodeplan, deling, import og nullstilling er ikoner øverst til høyre. Pek på dem for å se hva de gjør."
+        },
+        {
+          "type": "Forbedring",
+          "title": "Du ser når planen er lagret",
+          "description": "Planen lagres av seg selv mens du skriver, og statusen vises under arket. Lagre-knappen er derfor borte."
+        },
+        {
+          "type": "Forbedring",
+          "title": "Roligere farger og jevnere knapper",
+          "description": "Både lys og mørk utgave har fått nye farger, og knappene og bryterne er mindre og likere hverandre."
+        },
+        {
+          "type": "Feilretting",
+          "title": "Uker med bare en formel",
+          "description": "En uke der du bare hadde skrevet matematikk, ble regnet som tom."
+        }
+      ]
+    },
+    {
       "version": "3.0.0",
       "date": "2026-12-21",
       "entries": [

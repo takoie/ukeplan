@@ -10,8 +10,8 @@ try {
     execSync('taskkill /F /IM ukeplanlager.exe /IM cargo.exe /IM rustc.exe /T', { stdio: 'ignore' });
 } catch (e) { }
 
-// 2. Run copy_icons.js (Klargjør dist/ for Tauri frontendDist, vendor-filer og ikoner)
-console.log('\n--- Klargjør ikoner, dist og ressurser... ---');
+// 2. Run copy_icons.js (klargjør dist/ og vendor/)
+console.log('\n--- Klargjør dist... ---');
 spawnSync('node', ['copy_icons.js'], { cwd: repoDir, stdio: 'inherit', shell: true });
 
 // 3. Setup environment and signing keys

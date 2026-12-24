@@ -1,94 +1,55 @@
+// Legger filene programmet trenger i dist/, som Tauri bygger fra. Bibliotekene hentes fra node_modules til vendor/.
 const fs = require('fs');
 const path = require('path');
 
-// 1. Klargjør vendor-filer fra node_modules hvis de finnes
-const vendorDir = path.join(__dirname, 'vendor');
-if (!fs.existsSync(vendorDir)) {
-    fs.mkdirSync(vendorDir, { recursive: true });
-}
+const sti = (...deler) => path.join(__dirname, ...deler);
 
-const quillJsSrc = path.join(__dirname, 'node_modules', 'quill', 'dist', 'quill.js');
-const quillCssSrc = path.join(__dirname, 'node_modules', 'quill', 'dist', 'quill.snow.css');
-const html2canvasSrc = path.join(__dirname, 'node_modules', 'html2canvas', 'dist', 'html2canvas.min.js');
+const SIDEFILER = ['index.html', 'sprak.js', 'renderer.js', 'styles.css', 'changelog.json'];
 
-if (fs.existsSync(quillJsSrc)) {
-    fs.copyFileSync(quillJsSrc, path.join(vendorDir, 'quill.js'));
-}
-if (fs.existsSync(quillCssSrc)) {
-    fs.copyFileSync(quillCssSrc, path.join(vendorDir, 'quill.snow.css'));
-}
-if (fs.existsSync(html2canvasSrc)) {
-    fs.copyFileSync(html2canvasSrc, path.join(vendorDir, 'html2canvas.min.js'));
-}
-
-// Matematikk: KaTeX viser formlene, MathLive er skrivefeltet. Begge bruker skriftene til KaTeX (bare woff2 trengs).
-const katexDist = path.join(__dirname, 'node_modules', 'katex', 'dist');
-if (fs.existsSync(katexDist)) {
-    ['katex.min.js', 'katex.min.css'].forEach(f => fs.copyFileSync(path.join(katexDist, f), path.join(vendorDir, f)));
-    fs.mkdirSync(path.join(vendorDir, 'fonts'), { recursive: true });
-    fs.readdirSync(path.join(katexDist, 'fonts')).filter(f => f.endsWith('.woff2'))
-        .forEach(f => fs.copyFileSync(path.join(katexDist, 'fonts', f), path.join(vendorDir, 'fonts', f)));
-}
-const mathliveSrc = path.join(__dirname, 'node_modules', 'mathlive', 'mathlive.min.js');
-if (fs.existsSync(mathliveSrc)) {
-    fs.copyFileSync(mathliveSrc, path.join(vendorDir, 'mathlive.min.js'));
-}
-
-// 2. Klargjør dist/ for Tauri frontendDist
-const distDir = path.join(__dirname, 'dist');
-if (!fs.existsSync(distDir)) {
-    fs.mkdirSync(distDir, { recursive: true });
-}
-
-const distVendorDir = path.join(distDir, 'vendor');
-if (!fs.existsSync(distVendorDir)) {
-    fs.mkdirSync(distVendorDir, { recursive: true });
-}
-
-['index.html', 'renderer.js', 'styles.css', 'changelog.json'].forEach(file => {
-    const src = path.join(__dirname, file);
-    if (fs.existsSync(src)) {
-        fs.copyFileSync(src, path.join(distDir, file));
-    }
-});
-
-['quill.js', 'quill.snow.css', 'html2canvas.min.js', 'katex.min.js', 'katex.min.css', 'mathlive.min.js', 'lisenser.txt'].forEach(file => {
-    const src = path.join(vendorDir, file);
-    if (fs.existsSync(src)) {
-        fs.copyFileSync(src, path.join(distVendorDir, file));
-    }
-});
-
-const fontsSrcDir = path.join(vendorDir, 'fonts');
-if (fs.existsSync(fontsSrcDir)) {
-    const fontsDistDir = path.join(distVendorDir, 'fonts');
-    if (!fs.existsSync(fontsDistDir)) {
-        fs.mkdirSync(fontsDistDir, { recursive: true });
-    }
-    fs.readdirSync(fontsSrcDir).forEach(file => {
-        fs.copyFileSync(path.join(fontsSrcDir, file), path.join(fontsDistDir, file));
+// --watch: kjøres av «tauri dev» (beforeDevCommand). Kopierer filene til dist/ når de endres, og Tauri laster siden
+// på nytt når dist/ endres.
+if (process.argv.includes('--watch')) {
+    const ventende = {};
+    const kopier = fil => {
+        try {
+            const ny = fs.readFileSync(sti(fil));
+            if (ny.length === 0 || ny.equals(fs.readFileSync(sti('dist', fil)))) return;
+            fs.writeFileSync(sti('dist', fil), ny);
+            console.log(`Oppdaterte ${fil}`);
+        } catch (e) { console.error(`Kunne ikke kopiere ${fil}: ${e.message}`); }
+    };
+    fs.watch(__dirname, (_, fil) => {
+        if (!SIDEFILER.includes(fil)) return;
+        // En lagring gir gjerne flere varsler på rad.
+        clearTimeout(ventende[fil]);
+        ventende[fil] = setTimeout(kopier, 100, fil);
     });
+    return;
 }
 
-// 3. Klargjør ikoner og ressurser KUN dersom mappen ikke eksisterer fra før
-const iconsDir = path.join(__dirname, 'src-tauri', 'icons');
-if (!fs.existsSync(iconsDir)) {
-    fs.mkdirSync(iconsDir, { recursive: true });
+const BIBLIOTEK = {
+    'quill.js': 'quill/dist/quill.js',
+    'quill.snow.css': 'quill/dist/quill.snow.css',
+    'html2canvas.min.js': 'html2canvas/dist/html2canvas.min.js',
+    // KaTeX viser formlene, MathLive er skrivefeltet. Begge bruker skriftene til KaTeX.
+    'katex.min.js': 'katex/dist/katex.min.js',
+    'katex.min.css': 'katex/dist/katex.min.css',
+    'mathlive.min.js': 'mathlive/mathlive.min.js'
+};
 
-    const icoSrc = path.join(__dirname, 'app_ikon.ico');
-    const pngSrc = path.join(__dirname, 'ikon.png');
-
-    if (fs.existsSync(icoSrc)) {
-        fs.copyFileSync(icoSrc, path.join(iconsDir, 'icon.ico'));
-    }
-
-    if (fs.existsSync(pngSrc)) {
-        fs.copyFileSync(pngSrc, path.join(iconsDir, '32x32.png'));
-        fs.copyFileSync(pngSrc, path.join(iconsDir, '128x128.png'));
-        fs.copyFileSync(pngSrc, path.join(iconsDir, '128x128@2x.png'));
-        fs.copyFileSync(pngSrc, path.join(iconsDir, 'Square310x310Logo.png'));
-        fs.copyFileSync(pngSrc, path.join(iconsDir, 'icon.icns'));
-    }
+// vendor/ ligger i git, så det går også uten node_modules.
+for (const [fil, kilde] of Object.entries(BIBLIOTEK)) {
+    if (fs.existsSync(sti('node_modules', kilde))) fs.copyFileSync(sti('node_modules', kilde), sti('vendor', fil));
+}
+const katexSkrifter = sti('node_modules', 'katex', 'dist', 'fonts');
+if (fs.existsSync(katexSkrifter)) {
+    fs.readdirSync(katexSkrifter).filter(f => f.endsWith('.woff2'))
+        .forEach(f => fs.copyFileSync(path.join(katexSkrifter, f), sti('vendor', 'fonts', f)));
 }
 
-console.log('Tauri ikoner, dist og vendor-ressurser er klargjort.');
+fs.rmSync(sti('dist'), { recursive: true, force: true });
+[...SIDEFILER, 'vendor'].forEach(navn => {
+    fs.cpSync(sti(navn), sti('dist', navn), { recursive: true });
+});
+
+console.log('dist/ er klargjort.');

@@ -53,8 +53,8 @@ fn er_trygg_lenke(url: &str) -> bool {
 pub fn lagre_forhandsvisning_som_pdf(
     app: AppHandle,
     window: Window,
-    uke: i32,
-    uke_tekst: Option<String>,
+    tittel: String,
+    filnavn: String,
     sider: Vec<PdfSide>,
     bilder: Vec<PdfBilde>,
     tittel_key: Option<String>,
@@ -64,18 +64,13 @@ pub fn lagre_forhandsvisning_som_pdf(
         return Err("Ingen fag valgt".to_string());
     }
 
-    // Ved flere uker («41–44») brukes intervallet i filnavnet, ellers bare ukenummeret.
-    let uke_i_filnavn = match uke_tekst.as_deref() {
-        Some(t) if !t.trim().is_empty() => t.replace('–', "-"),
-        _ => uke.to_string(),
-    };
     crate::dialog::sentrer_neste(&window);
     let sti = app
         .dialog()
         .file()
         .set_parent(&window)
-        .set_title("Lagre som PDF")
-        .set_file_name(&format!("Ukeplan - Uke{}.pdf", uke_i_filnavn))
+        .set_title(tittel)
+        .set_file_name(filnavn)
         .add_filter("PDF", &["pdf"])
         .blocking_save_file();
 
@@ -278,62 +273,17 @@ pub fn lagre_forhandsvisning_som_pdf(
 
 #[tauri::command]
 pub fn apne_pdf_fil(sti: String) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("explorer")
-            .arg(&sti)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(&sti)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(&sti)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-    }
+    std::process::Command::new("explorer").arg(&sti).spawn().map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[tauri::command]
 pub fn vis_pdf_i_utforsker(sti: String) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        // explorer.exe sin egen kommandolinje-parsing for /select, er kresen på
-        // mellomrom i stien - Rusts vanlige (og korrekte) automatiske sitering av
-        // hele argumentet ("/select,C:\... med mellomrom") forvirrer explorer,
-        // som da faller tilbake til en standardmappe. Bygg derfor `/select,"<sti>"`
-        // som ett rått argument, slik explorer selv forventer det.
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new("explorer")
-            .raw_arg(format!("/select,\"{}\"", sti))
-            .spawn()
-            .map_err(|e| e.to_string())?;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .args(["-R", &sti])
-            .spawn()
-            .map_err(|e| e.to_string())?;
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let mappe = std::path::Path::new(&sti)
-            .parent()
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or(sti);
-        std::process::Command::new("xdg-open")
-            .arg(mappe)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-    }
+    // Explorer krever anførselstegn rundt bare stien, ikke rundt hele «/select,…» slik arg() setter dem.
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("explorer")
+        .raw_arg(format!("/select,\"{}\"", sti))
+        .spawn()
+        .map_err(|e| e.to_string())?;
     Ok(())
 }

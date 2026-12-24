@@ -240,20 +240,6 @@ pub struct Plan {
     pub arbeidskrav: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
-pub struct PlanForrige {
-    pub id: i64,
-    pub uke: i64,
-    #[serde(rename = "år")]
-    pub ar: i64,
-    pub fag: String,
-    pub tema: Option<String>,
-    pub aktivitet: Option<String>,
-    pub arbeidskrav: Option<String>,
-    #[serde(rename = "visningsUke")]
-    pub visnings_uke: i64,
-}
-
 /// Plan med periodetilhørighet, brukt av stabelvisningen (flere uker under hverandre).
 #[derive(Debug, Serialize)]
 pub struct PlanStabel {

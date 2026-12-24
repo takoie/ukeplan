@@ -38,51 +38,62 @@
     --krav: #e67e22;
 }
 
+/* Samme lag som i mørk utgave: mørk toppmeny, dempet bakgrunn og ark som løfter seg fra den. */
 [data-theme=fjord] {
     color-scheme: light;
     --flate: #ffffff;
-    --bunn: #f3f5f5;
+    --bunn: #e8ecee;
     --tekst: #1c2729;
-    --dempet: #566265;
-    --linje: #d9dfe0;
-    --svev: #eef1f1;
+    --dempet: #505c60;
+    --linje: #d0d8db;
+    --svev: #dfe5e8;
     --hoved: #2b5f66;
-    --hoved-svev: #234f55;
     --hoved-tekst: #ffffff;
-    --hoved-svak: #e6eeef;
+    --hoved-svak: #d5e3e6;
+    --andre: #575c8c;
+    --andre-tekst: #ffffff;
+    --knapp: #edf1f2;
+    --trykk: #000;
     --feil: #b23a33;
     --feil-tekst: #ffffff;
-    --ok: #2f7a4c;
+    --ok: #287044;
     --varsel: #8a5a00;
-    /* Toppmenyen er motsatt av resten: mørk i lys utgave, lys i mørk utgave. */
     --topp: #263336;
     --topptekst: #eef2f2;
-    --toppsvev: rgba(255, 255, 255, .09);
+    --toppstrek: #62b8c2;
     --toppvalgt: rgba(255, 255, 255, .14);
-    --arkskygge: 0 20px 40px -26px rgba(0, 0, 0, .5), 0 1px 4px -1px rgba(0, 0, 0, .1);
+    --toppskygge: 0 1px 3px rgba(21, 25, 30, .24), 0 5px 14px rgba(21, 25, 30, .22);
+    --knappskygge: inset 0 1px 0 rgba(255, 255, 255, .22), 0 1px 2px rgba(21, 25, 30, .22), 0 3px 5px -1px rgba(21, 25, 30, .2);
+    --arkskygge: 0 20px 40px -24px rgba(21, 25, 30, .55), 0 2px 6px -1px rgba(21, 25, 30, .16);
 }
 
+/* Dempede blågrå flater, inspirert av «dark» og «dim» i daisyUI. Toppmenyen er den mørkeste flaten. */
 [data-theme=fjordnatt] {
     color-scheme: dark;
-    --flate: #20292b;
-    --bunn: #181f21;
-    --tekst: #dfe7e7;
-    --dempet: #a9b6b7;
-    --linje: #3b484b;
-    --svev: #2b3638;
-    --hoved: #83b9be;
-    --hoved-svev: #97c8cc;
-    --hoved-tekst: #10282b;
-    --hoved-svak: #293d40;
-    --feil: #e58a82;
+    --flate: #262d36;
+    --bunn: #1d232a;
+    --tekst: #d3dae1;
+    --dempet: #9ca8b4;
+    --linje: #3a444f;
+    --svev: #303943;
+    --hoved: #7db0b8;
+    --hoved-tekst: #13252a;
+    --hoved-svak: #2b3e46;
+    --andre: #a5abd6;
+    --andre-tekst: #1b1e38;
+    --knapp: #323c47;
+    --trykk: #fff;
+    --feil: #e08e87;
     --feil-tekst: #320b08;
-    --ok: #86c79c;
-    --varsel: #ecc25f;
-    --topp: #edf1f1;
-    --topptekst: #1c2729;
-    --toppsvev: rgba(0, 0, 0, .06);
-    --toppvalgt: rgba(0, 0, 0, .1);
-    --arkskygge: 0 20px 46px -26px rgba(255, 255, 255, .24);
+    --ok: #82c099;
+    --varsel: #dfb962;
+    --topp: #15191e;
+    --topptekst: #d3dae1;
+    --toppstrek: #7db0b8;
+    --toppvalgt: rgba(255, 255, 255, .11);
+    --toppskygge: 0 1px 3px rgba(0, 0, 0, .5), 0 5px 16px rgba(0, 0, 0, .4);
+    --knappskygge: inset 0 1px 0 rgba(255, 255, 255, .1), 0 1px 2px rgba(0, 0, 0, .4), 0 3px 6px -1px rgba(0, 0, 0, .38);
+    --arkskygge: 0 20px 40px -26px rgba(0, 0, 0, .7), 0 1px 4px -1px rgba(0, 0, 0, .3);
 }
 
 *, ::before, ::after {
@@ -207,7 +218,9 @@ b, strong {
     background: var(--topp);
     color: var(--topptekst);
     position: relative;
+    /* Ligger over alt som ruller, så skyggen aldri dekkes eller klippes. */
     z-index: 50;
+    box-shadow: var(--toppskygge);
     -webkit-app-region: drag;
     user-select: none;
 }
@@ -215,16 +228,65 @@ b, strong {
 .brand {
     display: flex;
     align-items: center;
-    gap: 10px;
-    margin-right: 22px;
+    gap: 11px;
+    margin-right: 24px;
     font-weight: 650;
-    font-size: 17px;
+    font-size: 20px;
     letter-spacing: -.02em;
     white-space: nowrap;
 }
 
 .brand.stor {
-    font-size: 21px;
+    font-size: 22px;
+}
+
+/* Andre del av navnet har fargen til den venstre søylen i logoen. */
+.navn {
+    position: relative;
+    top: 1px;
+    line-height: 1;
+}
+
+.navn b {
+    color: var(--tema);
+}
+
+[data-theme=fjord] .brand.stor .navn b {
+    color: #a86400;
+}
+
+/* Glansen er en kopi av teksten med en lysstripe i. Stripen står utenfor til renderer.js setter .glinser. */
+.head .navn > * {
+    --glans: #ffc24d;
+    position: relative;
+}
+
+.head .navn > b {
+    --glans: #fffaf0;
+}
+
+.head .navn > ::after {
+    content: attr(data-ord) / "";
+    position: absolute;
+    /* Luft rundt, så bokstaver som går under linja (p) også er med. */
+    inset: -4px 0;
+    padding: 4px 0;
+    color: transparent;
+    background: linear-gradient(105deg, transparent 42%, var(--glans) 50%, transparent 58%) 100% 0 / 300% 100% no-repeat;
+    background-clip: text;
+    pointer-events: none;
+}
+
+.head .glinser > ::after {
+    animation: glans .9s ease-in-out;
+}
+
+.head .glinser > b::after {
+    animation-delay: .4s;
+}
+
+@keyframes glans {
+    to { background-position: 0 0; }
 }
 
 .brand.stor .mut {
@@ -234,38 +296,65 @@ b, strong {
 }
 
 .merke {
-    width: 32px;
-    height: 32px;
+    width: 38px;
+    height: 38px;
     flex: none;
 }
 
 .nav {
+    position: relative;
     flex: 1;
     display: flex;
-    align-items: center;
-    gap: 3px;
+    align-self: stretch;
 }
 
 .nb {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    height: 40px;
-    padding: 0 13px;
+    height: 100%;
+    padding: 0 15px;
     border-radius: var(--rund);
-    font-weight: 500;
-    font-size: 14.5px;
+    color: color-mix(in srgb, var(--topptekst) 62%, var(--topp));
+    font-weight: 600;
+    font-size: 14px;
     white-space: nowrap;
+    transition: color .2s;
     -webkit-app-region: no-drag;
 }
 
-.nb:hover {
-    background: var(--toppsvev);
+.nb:hover, .nb.active, .dd.apen > .nb {
+    color: var(--topptekst);
 }
 
+/* Markøren er en lysere fane med en strek under. Den er festet til det valgte punktet og glir bort til det neste
+   når man bytter side. */
 .nb.active {
+    anchor-name: --valgt-side;
+}
+
+.nav:has(.nb.active)::before, .nav:has(.nb.active)::after {
+    content: "";
+    position: absolute;
+    position-anchor: --valgt-side;
+    bottom: 0;
+    left: anchor(left);
+    width: anchor-size(width);
+    pointer-events: none;
+    transition: left .28s cubic-bezier(.3, .9, .3, 1), width .28s cubic-bezier(.3, .9, .3, 1);
+}
+
+.nav::before {
+    top: 8px;
+    z-index: -1;
+    border-radius: var(--rund-stor) var(--rund-stor) 0 0;
     background: var(--toppvalgt);
-    font-weight: 600;
+}
+
+.nav::after {
+    height: 3px;
+    border-radius: 3px 3px 0 0;
+    background: var(--toppstrek);
 }
 
 .head :focus-visible {
@@ -328,11 +417,6 @@ b, strong {
     display: block;
 }
 
-.dd.opp > .fall {
-    top: auto;
-    bottom: calc(100% + 6px);
-}
-
 .fall.meny {
     width: 262px;
     padding: 6px;
@@ -361,11 +445,11 @@ b, strong {
     align-items: center;
     gap: 11px;
     width: 100%;
-    min-height: 40px;
+    min-height: 34px;
     padding: 4px 10px;
     border-radius: var(--rund);
     text-align: left;
-    font-size: 14.5px;
+    font-size: 14px;
     font-weight: 500;
 }
 
@@ -451,82 +535,116 @@ b, strong {
     color: var(--dempet);
 }
 
-/* --- KNAPPER OG FELT --- */
+/* --- KNAPPER OG FELT ---
+   .btn             nøytral: avbryt, lukk og valg uten egen tyngde
+   .btn-primary     hovedhandlingen, én per side eller dialog
+   .btn-secondary   den nest viktigste handlingen
+   .btn-danger      sletter eller erstatter noe
+   .btn-stille/-ikon  uten ramme
+   Variantene setter bare fyll (--b) og tekst (--bt). Kant, skygge og hover regnes ut fra dem. --trykk er fargen
+   knappen blandes mot når man peker på den. */
 .btn {
+    --b: var(--knapp);
+    --bt: var(--tekst);
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 8px;
-    min-height: 42px;
-    padding: 6px 17px;
-    border: 1px solid var(--linje);
+    gap: 6px;
+    min-height: 32px;
+    padding: 3px 12px;
+    border: 1px solid color-mix(in srgb, var(--b) 88%, var(--trykk));
     border-radius: var(--rund);
-    background: var(--flate);
-    color: var(--tekst);
-    font-size: 14.5px;
-    font-weight: 500;
+    background: var(--b);
+    color: var(--bt);
+    box-shadow: var(--knappskygge);
+    font-size: 13px;
+    font-weight: 600;
     line-height: 1.25;
     text-decoration: none;
     white-space: nowrap;
     user-select: none;
-    transition: background-color .12s;
+    transition: background-color .15s, border-color .15s;
 }
 
-.btn:hover {
-    background: var(--svev);
+.btn .i {
+    width: 15px;
+    height: 15px;
+}
+
+.btn .i.liten {
+    width: 12px;
+    height: 12px;
+}
+
+.btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--b) 90%, var(--trykk));
+}
+
+.btn:active:not(:disabled) {
+    transform: translateY(1px);
+    box-shadow: none;
 }
 
 .btn:disabled {
-    opacity: .6;
+    opacity: .55;
     cursor: default;
 }
 
-.btn-primary {
-    background: var(--hoved);
-    border-color: var(--hoved);
-    color: var(--hoved-tekst);
-    font-weight: 600;
+.btn-primary, .segrad .btn[aria-pressed=true] {
+    --b: var(--hoved);
+    --bt: var(--hoved-tekst);
 }
 
-.btn-primary:hover {
-    background: var(--hoved-svev);
+.btn-secondary {
+    --b: var(--andre);
+    --bt: var(--andre-tekst);
 }
 
 .btn-danger {
-    background: var(--feil);
-    border-color: var(--feil);
-    color: var(--feil-tekst);
-}
-
-.btn-danger:hover {
-    background: var(--feil);
-    filter: brightness(.92);
+    --b: var(--feil);
+    --bt: var(--feil-tekst);
 }
 
 .btn-small {
-    min-height: 34px;
-    padding: 4px 12px;
-    font-size: 13.5px;
+    min-height: 28px;
+    padding: 2px 10px;
+    font-size: 12.5px;
+}
+
+.btn.chip {
+    --b: var(--hoved-svak);
+    --bt: var(--hoved);
+    box-shadow: none;
 }
 
 .btn-ikon, .btn-stille {
-    background: transparent;
+    --b: transparent;
     border-color: transparent;
+    box-shadow: none;
+}
+
+.btn-ikon:hover:not(:disabled), .btn-stille:hover:not(:disabled) {
+    background: var(--svev);
 }
 
 .btn-ikon {
-    width: 36px;
-    min-height: 36px;
+    width: 32px;
     padding: 0;
     flex: none;
 }
 
+.btn-ikon .i {
+    width: 17px;
+    height: 17px;
+}
+
 .felt {
-    min-height: 42px;
-    padding: 8px 12px;
+    min-height: 32px;
+    padding: 4px 10px;
     background: var(--flate);
     border: 1px solid var(--linje);
     border-radius: var(--rund);
+    font-size: 14px;
     font-weight: 400;
 }
 
@@ -579,8 +697,9 @@ textarea.felt {
 .switch-label {
     display: inline-flex;
     align-items: center;
-    gap: 10px;
-    min-height: 40px;
+    gap: 9px;
+    min-height: 32px;
+    font-size: 14px;
     font-weight: 500;
     white-space: nowrap;
     cursor: pointer;
@@ -589,8 +708,8 @@ textarea.felt {
 
 .switch {
     position: relative;
-    width: 40px;
-    height: 24px;
+    width: 34px;
+    height: 20px;
     flex: none;
 }
 
@@ -608,29 +727,31 @@ textarea.felt {
     position: absolute;
     inset: 0;
     border: 1px solid var(--dempet);
-    border-radius: 12px;
+    border-radius: 10px;
     background: var(--flate);
+    transition: background-color .15s, border-color .15s;
 }
 
 .slider::before {
     content: "";
     position: absolute;
-    left: 3px;
-    top: 3px;
-    width: 16px;
-    height: 16px;
+    left: 2px;
+    top: 2px;
+    width: 14px;
+    height: 14px;
     border-radius: 50%;
     background: var(--dempet);
-    transition: transform .15s;
+    transition: transform .15s, background-color .15s;
 }
 
 .switch input:checked + .slider {
     border-color: var(--hoved);
+    background: var(--hoved);
 }
 
 .switch input:checked + .slider::before {
-    transform: translateX(16px);
-    background: var(--hoved);
+    transform: translateX(14px);
+    background: var(--hoved-tekst);
 }
 
 .switch input:focus-visible + .slider {
@@ -692,6 +813,12 @@ textarea.felt {
     flex: none;
 }
 
+.planknapper {
+    display: flex;
+    flex: none;
+    gap: 2px;
+}
+
 .chip {
     background: var(--hoved-svak);
     border-color: transparent;
@@ -725,6 +852,14 @@ textarea.felt {
     position: sticky;
     top: -20px;
     z-index: 5;
+    /* Rett hjørne når linja har festet seg øverst, ellers skinner teksten under gjennom rundingen. */
+    animation: rett-hjorne steps(1, start) both;
+    animation-timeline: scroll(nearest);
+    animation-range: 58px 64px;
+}
+
+@keyframes rett-hjorne {
+    to { border-radius: 0; }
 }
 
 .sh .midt {
@@ -816,7 +951,7 @@ textarea.felt {
 }
 
 .uke-fall {
-    left: -38px;
+    left: -34px;
     right: auto;
     width: 350px;
     padding-top: 12px;
@@ -858,9 +993,14 @@ textarea.felt {
     overflow-y: auto;
 }
 
+/* «Semaine 53» er bredere enn «Uke 53». */
+:root:is(:lang(es), :lang(de), :lang(fr)) {
+    --ukebredde: 86px;
+}
+
 .uke-liste button {
     display: grid;
-    grid-template-columns: 66px 1fr auto;
+    grid-template-columns: var(--ukebredde, 66px) 1fr auto;
     align-items: center;
     gap: 8px;
     width: 100%;
@@ -910,8 +1050,8 @@ textarea.felt {
 
 @container (max-width: 1190px) {
     .ql-toolbar.ql-snow button:not(.emoji-item), .ql-toolbar.ql-snow .ql-color-picker {
-        width: 30px;
-        padding-inline: 6px;
+        width: 28px;
+        padding-inline: 5px;
     }
 
     .ql-toolbar.ql-snow .ql-color-picker {
@@ -1066,9 +1206,9 @@ textarea.felt {
 }
 
 .ql-toolbar.ql-snow button, .ql-toolbar.ql-snow .ql-color-picker {
-    width: 32px;
-    height: 34px;
-    padding: 8px 7px;
+    width: 30px;
+    height: 30px;
+    padding: 6px;
     border-radius: var(--rund);
 }
 
@@ -1134,11 +1274,11 @@ textarea.felt {
     border-radius: 6px;
 }
 
-.ql-snow .ql-tooltip[data-mode=link]::before { content: "Skriv inn lenke:"; }
-.ql-snow .ql-tooltip::before { content: "Gå til lenke:"; }
-.ql-snow .ql-tooltip a.ql-action::after { content: "Rediger"; }
-.ql-snow .ql-tooltip.ql-editing a.ql-action::after { content: "Lagre"; }
-.ql-snow .ql-tooltip a.ql-remove::before { content: "Fjern"; }
+.ql-snow .ql-tooltip[data-mode=link]::before { content: var(--lenke-skriv, "Skriv inn lenke:"); }
+.ql-snow .ql-tooltip::before { content: var(--lenke-ga, "Gå til lenke:"); }
+.ql-snow .ql-tooltip a.ql-action::after { content: var(--lenke-rediger, "Rediger"); }
+.ql-snow .ql-tooltip.ql-editing a.ql-action::after { content: var(--lenke-lagre, "Lagre"); }
+.ql-snow .ql-tooltip a.ql-remove::before { content: var(--lenke-fjern, "Fjern"); }
 
 .ql-emoji-btn, .ql-formel-btn {
     display: grid !important;
@@ -1207,12 +1347,28 @@ textarea.felt {
     gap: 7px;
     padding-left: 4px;
     font-size: 14px;
+    font-weight: 500;
+    color: var(--ok);
+}
+
+.lagret.venter {
     color: var(--dempet);
 }
 
 .lagret.feil {
-    display: inline-flex;
     color: var(--feil);
+}
+
+/* Prikkene bak «Lagrer» kommer én etter én. */
+.prikker {
+    display: inline-block;
+    animation: prikker 1.2s steps(1) infinite;
+}
+
+@keyframes prikker {
+    0% { clip-path: inset(0 67% 0 0); }
+    33% { clip-path: inset(0 33% 0 0); }
+    66% { clip-path: inset(0); }
 }
 
 /* --- UKEPLANKORTET (skjerm, kopiert bilde, PDF og utskrift) --- */
@@ -1429,7 +1585,7 @@ textarea.felt {
 }
 
 .it .nr {
-    width: 66px;
+    width: var(--ukebredde, 66px);
     font-weight: 600;
 }
 
@@ -1479,7 +1635,6 @@ textarea.felt {
 .segrad .btn {
     border-radius: 0;
     margin-left: -1px;
-    min-height: 40px;
 }
 
 .segrad .btn:first-child {
@@ -1489,13 +1644,6 @@ textarea.felt {
 
 .segrad .btn:last-child {
     border-radius: 0 var(--rund) var(--rund) 0;
-}
-
-.segrad .btn[aria-pressed=true] {
-    background: var(--hoved);
-    border-color: var(--hoved);
-    color: var(--hoved-tekst);
-    font-weight: 600;
 }
 
 #licenses-container {
@@ -1638,8 +1786,7 @@ math-field::part(menu-toggle), math-field::part(virtual-keyboard-toggle) {
 }
 
 .formel-gruppe .btn {
-    justify-content: center;
-    height: 42px;
+    height: 36px;
     padding: 0 3px;
     overflow: hidden;
     font-size: 14px;
@@ -1737,16 +1884,19 @@ math-field::part(menu-toggle), math-field::part(virtual-keyboard-toggle) {
 }
 
 .day-toggle {
-    min-height: 42px;
-    padding: 0 14px;
-    border: 1px solid var(--linje);
+    min-height: 30px;
+    padding: 0 11px;
+    border: 1px solid color-mix(in srgb, var(--knapp) 88%, var(--trykk));
     border-radius: var(--rund);
-    font-size: 14.5px;
-    font-weight: 500;
+    background: var(--knapp);
+    font-size: 13px;
+    font-weight: 600;
+    box-shadow: var(--knappskygge);
+    transition: background-color .15s;
 }
 
 .day-toggle:hover {
-    background: var(--svev);
+    background: color-mix(in srgb, var(--knapp) 90%, var(--trykk));
 }
 
 .day-toggle.selected, .day-toggle.selected-homework {
@@ -1796,6 +1946,7 @@ button.valgkort {
 }
 
 #periode-modus-valg {
+    display: flex;
     flex-direction: column;
     gap: 8px;
 }
@@ -1901,7 +2052,7 @@ button.valgkort {
 
 .fag-rad {
     display: grid;
-    grid-template-columns: minmax(8em, 1fr) 14em 21.5em 5em 6.5em;
+    grid-template-columns: minmax(8em, 1fr) 14em 21.5em 6em 6.5em;
     align-items: center;
     column-gap: 30px;
     padding: 12px 16px;
@@ -2133,10 +2284,6 @@ button.valgkort {
     color: var(--tekst);
 }
 
-#v3-lagring[hidden], #v3-flytt-btn[hidden] {
-    display: none;
-}
-
 #v3-flytt-btn {
     grid-column: 2;
     justify-self: start;
@@ -2241,7 +2388,7 @@ button.valgkort {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    * {
+    *, ::before, ::after {
         animation: none !important;
         transition: none !important;
     }

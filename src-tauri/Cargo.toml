@@ -1,6 +1,6 @@
 [package]
 name = "ukeplanlager"
-version = "3.0.0"
+version = "3.1.0"
 description = "Verktøy for ukeplanlegging"
 authors = ["Stian Taknæs"]
 edition = "2021"
