@@ -55,6 +55,7 @@
         <symbol id="i-spin" viewBox="0 0 24 24"><path d="M12 3a9 9 0 109 9"/></symbol>
         <symbol id="i-frisk" viewBox="0 0 24 24"><path d="M20 11a8 8 0 10-2 6M20 5v6h-6"/></symbol>
         <symbol id="i-globus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></symbol>
+        <symbol id="i-hopp" viewBox="0 0 24 24"><path d="M2 18C3 5 18 4 20 17M15 13l5 5 3-6"/></symbol>
         <symbol id="i-min" viewBox="0 0 24 24"><path d="M4 12h16"/></symbol>
         <symbol id="i-max" viewBox="0 0 24 24"><path d="M5 5h14v14H5z"/></symbol>
         <symbol id="i-ut" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></symbol>
@@ -80,6 +81,8 @@
             <button type="button" class="nb menu-item" id="menu-editor" onclick="switchView('editor')"><svg class="i" aria-hidden="true"><use href="#i-pen"/></svg><span>Planlegger</span></button>
             <button type="button" class="nb menu-item" id="menu-preview" onclick="switchView('preview')"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg><span>Visning</span></button>
             <span class="sp"></span>
+            <span id="dev-merke" hidden>DEV</span>
+            <span class="sp"></span>
             <button type="button" class="nb menu-item" id="menu-fag" onclick="switchView('fag')"><svg class="i" aria-hidden="true"><use href="#i-book"/></svg><span>Mine fag</span></button>
             <div class="dd">
                 <button type="button" class="nb menu-item" id="menu-archive-toggle" data-fall><svg class="i" aria-hidden="true"><use href="#i-box"/></svg><span>Arkiv</span><svg class="i liten" aria-hidden="true"><use href="#i-ned"/></svg></button>
@@ -90,6 +93,7 @@
             </div>
             <button type="button" class="nb menu-item" id="menu-settings" onclick="switchView(sisteInnstilling)"><svg class="i" aria-hidden="true"><use href="#i-gear"/></svg><span>Innstillinger</span></button>
         </nav>
+        <span id="topp-versjon"></span>
     </header>
 
     <!-- Må stå etter .head: Windows regner ut draområdet i dokumentrekkefølge, så toppmenyen ellers dekker knappene. -->
@@ -164,7 +168,7 @@
                 <div class="editor-grid" id="editor-grid-enkel">
                     <div class="k1">
                         <label class="col-header" id="header-col-tema" for="tema-input">Tema</label>
-                        <textarea id="tema-input" class="tema" placeholder="Tema for uken..." spellcheck="false" autocomplete="off"></textarea>
+                        <textarea id="tema-input" class="tema" spellcheck="false" autocomplete="off"></textarea>
                     </div>
                     <div class="k2">
                         <div class="col-header" id="header-col-akt">Aktivitet</div>
@@ -177,10 +181,13 @@
                 </div>
             </div>
 
-            <div class="row">
+            <div class="planbunn">
+                <div class="row">
                 <button type="button" class="btn btn-primary" id="editor-kopier-btn"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>Kopier bilde</button>
                 <button type="button" class="btn btn-secondary" id="editor-pdf-btn"><svg class="i" aria-hidden="true"><use href="#i-pdf"/></svg>Lagre PDF</button>
                 <span class="lagret" id="lagret-status" role="status"></span>
+                </div>
+                <div id="ferdig-status" hidden><span id="ferdig-tekst"></span><span class="ferdig-strek" aria-hidden="true"><span></span></span></div>
             </div>
         </div>
 
@@ -239,11 +246,11 @@
 
         <div id="view-search" class="view-section">
             <h2>Søk ukeplaner</h2>
-            <form class="row" id="sok-form">
-                <input type="search" id="sok-tekst" class="felt" style="flex: 1 1 240px;" placeholder="Søk etter tema, aktivitet eller arbeidskrav" aria-label="Søk i ukeplaner" spellcheck="false" autocomplete="off">
-                <select id="sok-fag" class="felt" aria-label="Fag"></select>
-                <button type="submit" class="btn btn-primary"><svg class="i" aria-hidden="true"><use href="#i-find"/></svg>Søk</button>
-            </form>
+            <div class="row arkivvalg">
+                <label class="fl bred">Søk<input type="search" id="sok-tekst" class="felt" placeholder="Søk etter tema, aktivitet eller arbeidskrav" spellcheck="false" autocomplete="off"></label>
+                <label class="fl">Fag<select id="sok-fag" class="felt"></select></label>
+                <label class="fl">Skoleår<select id="sok-skoleaar" class="felt"></select></label>
+            </div>
             <div id="sok-resultat-container"></div>
         </div>
 
@@ -251,9 +258,17 @@
             <div class="row">
                 <h2>Tidslinje</h2>
                 <span class="sp"></span>
-                <select id="tidslinje-fag" class="felt" aria-label="Fag"></select>
+                <button type="button" class="btn btn-secondary" id="tidslinje-pdf-btn" title="Lagre ukene du ser her som én PDF"><svg class="i" aria-hidden="true"><use href="#i-pdf"/></svg>Lagre PDF</button>
             </div>
-            <div id="tidslinje-liste" class="liste"></div>
+            <div class="row arkivvalg">
+                <label class="fl">Fag<select id="tidslinje-fag" class="felt"></select></label>
+                <label class="fl">Skoleår<select id="tidslinje-skoleaar" class="felt"></select></label>
+                <label class="fl">Fra uke<select id="tidslinje-fra" class="felt"></select></label>
+                <label class="fl">Til uke<select id="tidslinje-til" class="felt"></select></label>
+                <div class="segrad" id="tidslinje-hurtig" role="group" aria-label="Velg uker"><button type="button" class="btn" data-uker="4">Siste 4 uker</button><button type="button" class="btn" data-uker="8">Siste 8 uker</button><button type="button" class="btn" data-uker="alle">Hele skoleåret</button></div>
+            </div>
+            <p id="tidslinje-antall" class="mut"></p>
+            <div id="tidslinje-liste"></div>
         </div>
 
         <div class="innst">
@@ -268,7 +283,7 @@
                 <hr>
                 <button type="button" class="submenu-item" id="menu-changelog" onclick="switchView('changelog')"><svg class="i" aria-hidden="true"><use href="#i-nytt"/></svg><span>Endringer</span></button>
                 <button type="button" class="submenu-item" id="menu-about" onclick="switchView('about')"><svg class="i" aria-hidden="true"><use href="#i-info"/></svg><span>Om programmet</span></button>
-                <p class="sidebar-version-text" id="sidebar-version">v3.1.0</p>
+                <p class="sidebar-version-text" id="sidebar-version">v3.2.0</p>
             </nav>
             <div>
                 <div id="view-settings-utseende" class="view-section">
@@ -325,15 +340,9 @@
                     <h2>Eksport / Import</h2>
                     <div class="g2">
                         <div class="flate">
-                            <h3>PDF-rapport</h3>
-                            <p class="mut">Samler flere uker av et fag i én utskrift.</p>
-                            <label class="fl">Fag<select id="pdf-fag-select" class="felt"></select></label>
-                            <div class="row">
-                                <label class="fl">År<input type="number" id="pdf-aar" class="felt kort" autocomplete="off"></label>
-                                <label class="fl">Fra uke<input type="number" id="pdf-start" class="felt kort" min="1" max="53" autocomplete="off"></label>
-                                <label class="fl">Til uke<input type="number" id="pdf-slutt" class="felt kort" min="1" max="53" autocomplete="off"></label>
-                            </div>
-                            <button type="button" class="btn btn-primary" onclick="genererPDF()"><svg class="i" aria-hidden="true"><use href="#i-pdf"/></svg>Lag PDF</button>
+                            <h3>PDF av flere uker</h3>
+                            <p class="mut">Velg fag og uker i tidslinjen, og lagre dem som én PDF. Nyttig for elever som har vært lenge borte.</p>
+                            <button type="button" class="btn btn-primary" onclick="switchView('timeline')"><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg>Åpne tidslinjen</button>
                         </div>
                         <div class="flate">
                             <h3>Flytt fag mellom PC-er</h3>
@@ -360,7 +369,7 @@
                 <div id="view-about" class="view-section">
                     <h2>Om programmet</h2>
                     <div class="flate">
-                        <div class="brand stor"><svg class="merke" viewBox="4 5.4 56 56" aria-hidden="true"><rect x="18.5" y="20" width="8" height="23" rx="2.5" fill="#faa61a"/><rect x="28" y="8" width="8" height="35" rx="2.5" fill="#3ba55c"/><rect x="37.5" y="14" width="8" height="29" rx="2.5" fill="#e67e22"/><path d="M8 30v12a13 13 0 0013 13h22a13 13 0 0013-13V30" fill="none" stroke="currentColor" stroke-width="7.5" stroke-linecap="round"/></svg><span class="navn"><span data-ord="Ukeplan">Ukeplan</span><b data-ord="Lager">Lager</b></span><span id="app-version-badge" class="mut">v3.1.0</span></div>
+                        <div class="brand stor"><svg class="merke" viewBox="4 5.4 56 56" aria-hidden="true"><rect x="18.5" y="20" width="8" height="23" rx="2.5" fill="#faa61a"/><rect x="28" y="8" width="8" height="35" rx="2.5" fill="#3ba55c"/><rect x="37.5" y="14" width="8" height="29" rx="2.5" fill="#e67e22"/><path d="M8 30v12a13 13 0 0013 13h22a13 13 0 0013-13V30" fill="none" stroke="currentColor" stroke-width="7.5" stroke-linecap="round"/></svg><span class="navn"><span data-ord="Ukeplan">Ukeplan</span><b data-ord="Lager">Lager</b></span><span id="app-version-badge" class="mut">v3.2.0</span></div>
                         <p>Formålet med UkeplanLager er å gjøre det enklere for lærere å skrive ukeplaner, organisere faglig innhold og publisere planer i Microsoft Teams og andre læringsplattformer.</p>
                         <p><strong>Laget av Stian Taknæs</strong></p>
                         <p class="mut">Vil også rette en stor takk til Marianne, Trude, Synnøve, Åsmund og Thomas som må teste alle mine nye program!</p>
@@ -411,7 +420,6 @@
         </div>
     </main>
 
-    <div id="print-area"></div>
 
     <div id="modal-v3" class="modal" style="display: none;">
         <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="v3-tittel">
@@ -501,19 +509,25 @@
     </div>
 
     <div id="modal-fag" class="modal" style="display: none;">
-        <div class="modal-content" style="max-width: 600px;" role="dialog" aria-modal="true">
+        <div class="modal-content" style="max-width: 600px;" role="dialog" aria-modal="true" aria-labelledby="modal-fag-title">
             <button type="button" class="btn btn-ikon close-modal" title="Lukk" aria-label="Lukk"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
             <h2 id="modal-fag-title">Legg til fag</h2>
-            <div class="fagfelt">
-                <label class="fl">Fag og klasse<input type="text" id="setting-fag-navn" class="felt" placeholder="Eksempel: Naturfag 1ST1" spellcheck="false" autocomplete="off"></label>
-                <label class="fl">Språk<select id="setting-fag-sprak" class="felt"></select></label>
+            <label class="fl">Fag og klasse<input type="text" id="setting-fag-navn" class="felt" placeholder="Eksempel: Naturfag 1ST1" spellcheck="false" autocomplete="off"></label>
+            <div class="fagdager">
+                <div class="fagtittel"><span id="fag-undervisning-tittel">Undervisningsdager</span><button type="button" class="info" title="Dagene blir overskrifter under Aktivitet i nye uker."><svg class="i" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+                <div class="day-selector" id="undervisning-selector" role="group" aria-labelledby="fag-undervisning-tittel"></div>
             </div>
-            <div><div class="fl">Undervisningsdager</div><div class="day-selector" id="undervisning-selector"></div></div>
-            <div><div class="fl">Dager det gis arbeidskrav til</div><div class="day-selector" id="lekse-selector"></div></div>
+            <div class="fagdager krav">
+                <div class="fagtittel"><span id="fag-krav-tittel">Arbeidskrav til</span><button type="button" class="info" title="Dagene elevene skal ha arbeidskravene klare til. De blir overskrifter under Arbeidskrav i nye uker."><svg class="i" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+                <div class="day-selector" id="lekse-selector" role="group" aria-labelledby="fag-krav-tittel"></div>
+            </div>
+            <div class="fagsprak">
+                <div class="fagtittel"><label for="setting-fag-sprak">Språk</label><button type="button" class="info" title="Språket på dagene og overskriftene i ukeplanen. Uker du allerede har skrevet i, endres ikke."><svg class="i" aria-hidden="true"><use href="#i-info"/></svg></button></div>
+                <select id="setting-fag-sprak" class="felt"></select>
+            </div>
             <p id="settings-status" class="status"></p>
             <div class="row slutt">
                 <button type="button" class="btn btn-danger" id="slett-fag-btn" style="display: none;"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg>Slett fag</button>
-                <button type="button" class="btn btn-secondary" id="rename-fag-btn" style="display: none;"><svg class="i" aria-hidden="true"><use href="#i-pen"/></svg>Endre navn</button>
                 <span class="sp"></span>
                 <button type="button" class="btn" id="cancel-edit-btn">Avbryt</button>
                 <button type="button" class="btn btn-primary" id="save-subject-btn">Lagre fag</button>

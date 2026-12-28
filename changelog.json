@@ -1,6 +1,62 @@
 {
   "versions": [
     {
+      "version": "3.2.0",
+      "date": "2026-12-28",
+      "entries": [
+        {
+          "type": "Nyhet",
+          "title": "Tidslinjen viser hele planene",
+          "description": "Velg fag, skoleår og uker under Arkiv → Tidslinje, og bla gjennom det klassen har jobbet med. Den nyeste uken ligger øverst."
+        },
+        {
+          "type": "Nyhet",
+          "title": "PDF av flere uker",
+          "description": "Knappen «Lagre PDF» i tidslinjen samler ukene du har valgt i én PDF. Nyttig for elever som har vært lenge borte. Den erstatter PDF-rapporten under Eksport / Import."
+        },
+        {
+          "type": "Nyhet",
+          "title": "Se hvor mange ukeplaner som er fullført",
+          "description": "Under arket i Planlegger står det hvor mange av fagene som har både tema og aktivitet for uken. Pek på teksten for å se hva som mangler."
+        },
+        {
+          "type": "Nyhet",
+          "title": "Slå dager av og på i Mine fag",
+          "description": "Trykk rett på dagene i listen. Du trenger ikke lenger åpne «Endre»."
+        },
+        {
+          "type": "Forbedring",
+          "title": "Bedre søk i ukeplanene",
+          "description": "Treffene kommer mens du skriver, og ordene er merket i teksten. Du kan velge skoleår, så gamle og nye planer ikke blandes."
+        },
+        {
+          "type": "Forbedring",
+          "title": "Enklere å legge til og endre fag",
+          "description": "Vinduet er ryddigere, og du endrer navnet på faget rett i feltet."
+        },
+        {
+          "type": "Forbedring",
+          "title": "Penere faner, menyer og tekst",
+          "description": "Nedtrekkslistene har fått samme utseende som resten av programmet, fanene glir når du bytter, og teksten har jevnere størrelser."
+        },
+        {
+          "type": "Forbedring",
+          "title": "Versjonsnummeret er alltid synlig",
+          "description": "Det står øverst til høyre, ved vindusknappene."
+        },
+        {
+          "type": "Feilretting",
+          "title": "Søk etter ord med æ, ø og å",
+          "description": "Søket skilte mellom store og små æ, ø og å, og ga treff på skjult kode i teksten."
+        },
+        {
+          "type": "Feilretting",
+          "title": "Faget blir stående på samme plass",
+          "description": "Et fag hoppet øverst i listen når du endret det."
+        }
+      ]
+    },
+    {
       "version": "3.1.0",
       "date": "2026-12-24",
       "entries": [

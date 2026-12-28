@@ -31,7 +31,17 @@
     --topphoyde: 57px;
     --rund: 6px;
     --rund-stor: 8px;
+    /* Fanen som glir bort til valgt side i menyen og valgt fag over arket. */
+    --glid: .28s cubic-bezier(.3, .9, .3, 1);
     --font: 'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
+
+    /* Tekststørrelsene i programmet. Bruk disse, og alltid hele piksler: halve blir uklare på vanlige skjermer. */
+    --str-liten: 13px;    /* merknader, datoer, merkelapper og hoverbokser */
+    --str-vanlig: 14px;   /* knapper, felt, menyer og lister */
+    --str-les: 15px;      /* brødtekst og det man skriver selv */
+    --str-h3: 16px;
+    --str-felt: 17px;     /* overskriftene i arket, som .preview-h på kortet */
+    --str-h2: 22px;
 
     --tema: #faa61a;
     --akt: #3ba55c;
@@ -62,8 +72,8 @@
     --topptekst: #eef2f2;
     --toppstrek: #62b8c2;
     --toppvalgt: rgba(255, 255, 255, .14);
-    --toppskygge: 0 1px 3px rgba(21, 25, 30, .24), 0 5px 14px rgba(21, 25, 30, .22);
     --knappskygge: inset 0 1px 0 rgba(255, 255, 255, .22), 0 1px 2px rgba(21, 25, 30, .22), 0 3px 5px -1px rgba(21, 25, 30, .2);
+    --faneskygge: rgba(21, 25, 30, .34);
     --arkskygge: 0 20px 40px -24px rgba(21, 25, 30, .55), 0 2px 6px -1px rgba(21, 25, 30, .16);
 }
 
@@ -91,8 +101,8 @@
     --topptekst: #d3dae1;
     --toppstrek: #7db0b8;
     --toppvalgt: rgba(255, 255, 255, .11);
-    --toppskygge: 0 1px 3px rgba(0, 0, 0, .5), 0 5px 16px rgba(0, 0, 0, .4);
     --knappskygge: inset 0 1px 0 rgba(255, 255, 255, .1), 0 1px 2px rgba(0, 0, 0, .4), 0 3px 6px -1px rgba(0, 0, 0, .38);
+    --faneskygge: rgba(0, 0, 0, .7);
     --arkskygge: 0 20px 40px -26px rgba(0, 0, 0, .7), 0 1px 4px -1px rgba(0, 0, 0, .3);
 }
 
@@ -113,7 +123,7 @@ body {
     overflow: hidden;
     background: var(--bunn);
     color: var(--tekst);
-    font: 15px/1.5 var(--font);
+    font: var(--str-les)/1.5 var(--font);
 }
 
 button, input, select, textarea {
@@ -128,14 +138,14 @@ button {
 }
 
 h2 {
-    font-size: 22px;
+    font-size: var(--str-h2);
     line-height: 1.2;
     font-weight: 650;
     letter-spacing: -.018em;
 }
 
 h3 {
-    font-size: 16px;
+    font-size: var(--str-h3);
     font-weight: 600;
 }
 
@@ -218,9 +228,8 @@ b, strong {
     background: var(--topp);
     color: var(--topptekst);
     position: relative;
-    /* Ligger over alt som ruller, så skyggen aldri dekkes eller klippes. */
+    /* Uten skygge: den ville tegnet en kant mellom den valgte fanen og siden. */
     z-index: 50;
-    box-shadow: var(--toppskygge);
     -webkit-app-region: drag;
     user-select: none;
 }
@@ -313,53 +322,85 @@ b, strong {
     align-items: center;
     gap: 8px;
     height: 100%;
-    padding: 0 15px;
+    padding: 4px 15px 0;
     border-radius: var(--rund);
     color: color-mix(in srgb, var(--topptekst) 62%, var(--topp));
     font-weight: 600;
-    font-size: 14px;
+    font-size: var(--str-vanlig);
     white-space: nowrap;
     transition: color .2s;
     -webkit-app-region: no-drag;
 }
 
-.nb:hover, .nb.active, .dd.apen > .nb {
+.nb:hover, .dd.apen > .nb {
     color: var(--topptekst);
 }
 
-/* Markøren er en lysere fane med en strek under. Den er festet til det valgte punktet og glir bort til det neste
-   når man bytter side. */
+/* Valgt side ser klippet ut av menyen: fanen har samme farge som siden under, og en farget kant øverst. Den er
+   festet til det valgte punktet og glir bort til det neste når man bytter side. */
 .nb.active {
     anchor-name: --valgt-side;
+}
+
+.nav > .nb.active, .nav > .dd > .nb.active {
+    color: var(--tekst);
 }
 
 .nav:has(.nb.active)::before, .nav:has(.nb.active)::after {
     content: "";
     position: absolute;
     position-anchor: --valgt-side;
+    z-index: -1;
+    pointer-events: none;
+    transition: left var(--glid), width var(--glid);
+}
+
+/* Streken er en egen bakgrunn, så den kuttes av rundingen i stedet for å bøye seg nedover sidene. */
+.nav::before {
+    top: 7px;
     bottom: 0;
     left: anchor(left);
     width: anchor-size(width);
-    pointer-events: none;
-    transition: left .28s cubic-bezier(.3, .9, .3, 1), width .28s cubic-bezier(.3, .9, .3, 1);
+    border-radius: 10px 10px 0 0;
+    background: linear-gradient(var(--toppstrek), var(--toppstrek)) top / 100% 2px no-repeat var(--bunn);
 }
 
-.nav::before {
-    top: 8px;
-    z-index: -1;
-    border-radius: var(--rund-stor) var(--rund-stor) 0 0;
-    background: var(--toppvalgt);
-}
-
+/* De små rundingene nederst på hver side, der fanen går over i siden. */
 .nav::after {
-    height: 3px;
-    border-radius: 3px 3px 0 0;
-    background: var(--toppstrek);
+    --r: 10px;
+    bottom: 0;
+    left: calc(anchor(left) - var(--r));
+    width: calc(anchor-size(width) + 2 * var(--r));
+    height: var(--r);
+    background:
+        radial-gradient(circle at 0 0, transparent calc(var(--r) - .5px), var(--bunn) var(--r)) left / var(--r) var(--r) no-repeat,
+        radial-gradient(circle at 100% 0, transparent calc(var(--r) - .5px), var(--bunn) var(--r)) right / var(--r) var(--r) no-repeat;
 }
 
 .head :focus-visible {
     outline-color: currentColor;
     outline-offset: -2px;
+}
+
+/* Versjonen står fast ved vindusknappene. DEV-merket vises bare når programmet kjører med «npm run dev». */
+#topp-versjon {
+    flex: none;
+    margin: 0 6px 0 auto;
+    padding-left: 10px;
+    color: color-mix(in srgb, var(--topptekst) 62%, var(--topp));
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+
+#dev-merke {
+    flex: none;
+    align-self: center;
+    padding: 2px 10px;
+    border-radius: var(--rund);
+    background: var(--tema);
+    color: #1c2224;
+    font-size: var(--str-liten);
+    font-weight: 700;
 }
 
 #floating-window-controls {
@@ -424,7 +465,7 @@ b, strong {
 
 .fall.meny p {
     padding: 8px 10px;
-    font-size: 13.5px;
+    font-size: var(--str-liten);
     line-height: 1.45;
     color: var(--dempet);
 }
@@ -449,7 +490,7 @@ b, strong {
     padding: 4px 10px;
     border-radius: var(--rund);
     text-align: left;
-    font-size: 14px;
+    font-size: var(--str-vanlig);
     font-weight: 500;
 }
 
@@ -464,7 +505,7 @@ b, strong {
 
 .sidebar-version-text {
     padding: 6px 10px 4px;
-    font-size: 13px;
+    font-size: var(--str-liten);
     color: var(--dempet);
 }
 
@@ -493,12 +534,27 @@ b, strong {
     gap: 16px;
 }
 
+/* Større tekst forstørrer hele siden. Størrelsene deles på forstørrelsen, så teksten havner på hele piksler. */
 [data-tekst=stor] :is(.view-section, .innst-nav) {
     zoom: 1.1;
+    font-size: var(--str-les);
+    --str-liten: calc(14px / 1.1);
+    --str-vanlig: calc(15px / 1.1);
+    --str-les: calc(17px / 1.1);
+    --str-h3: calc(18px / 1.1);
+    --str-felt: calc(19px / 1.1);
+    --str-h2: calc(24px / 1.1);
 }
 
 [data-tekst=storst] :is(.view-section, .innst-nav) {
     zoom: 1.22;
+    font-size: var(--str-les);
+    --str-liten: calc(16px / 1.22);
+    --str-vanlig: calc(17px / 1.22);
+    --str-les: calc(18px / 1.22);
+    --str-h3: calc(20px / 1.22);
+    --str-felt: calc(21px / 1.22);
+    --str-h2: calc(27px / 1.22);
 }
 
 /* Innstillinger: faner til venstre, valgt side til høyre. */
@@ -557,7 +613,7 @@ b, strong {
     background: var(--b);
     color: var(--bt);
     box-shadow: var(--knappskygge);
-    font-size: 13px;
+    font-size: var(--str-vanlig);
     font-weight: 600;
     line-height: 1.25;
     text-decoration: none;
@@ -608,7 +664,7 @@ b, strong {
 .btn-small {
     min-height: 28px;
     padding: 2px 10px;
-    font-size: 12.5px;
+    font-size: var(--str-liten);
 }
 
 .btn.chip {
@@ -644,7 +700,7 @@ b, strong {
     background: var(--flate);
     border: 1px solid var(--linje);
     border-radius: var(--rund);
-    font-size: 14px;
+    font-size: var(--str-vanlig);
     font-weight: 400;
 }
 
@@ -661,6 +717,93 @@ textarea.felt {
     display: block;
     width: 100%;
     resize: vertical;
+}
+
+/* Nedtrekkslister. base-select lar oss tegne både feltet og lista selv, men tastatur og skjermleser virker som før.
+   Eldre WebView2 uten støtte får den vanlige lista. */
+select.felt {
+    min-width: 180px;
+    max-width: 100%;
+    cursor: pointer;
+}
+
+@supports (appearance: base-select) {
+    select.felt, select.felt::picker(select) {
+        appearance: base-select;
+    }
+
+    select.felt {
+        align-items: center;
+        gap: 10px;
+        background: var(--knapp);
+        border-color: color-mix(in srgb, var(--knapp) 88%, var(--trykk));
+        font-weight: 500;
+        text-align: left;
+        transition: background-color .15s;
+    }
+
+    select.felt:hover {
+        background: color-mix(in srgb, var(--knapp) 94%, var(--trykk));
+    }
+
+    select.felt::picker-icon {
+        content: "";
+        flex: none;
+        width: 7px;
+        height: 7px;
+        margin: -4px 3px 0 auto;
+        border: solid var(--dempet);
+        border-width: 0 2px 2px 0;
+        transform: rotate(45deg);
+    }
+
+    select.felt:open::picker-icon {
+        margin-top: 4px;
+        transform: rotate(225deg);
+    }
+
+    select.felt::picker(select) {
+        margin-block: 6px;
+        padding: 6px;
+        background: var(--flate);
+        color: var(--tekst);
+        border: 1px solid var(--linje);
+        border-radius: var(--rund-stor);
+        box-shadow: 0 18px 40px -18px rgba(0, 0, 0, .55);
+    }
+
+    select.felt option {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        min-height: 32px;
+        padding: 4px 10px;
+        border-radius: var(--rund);
+        font-size: var(--str-vanlig);
+        font-weight: 400;
+        cursor: pointer;
+    }
+
+    select.felt option:hover, select.felt option:focus {
+        background: var(--svev);
+        outline: none;
+    }
+
+    select.felt option:checked {
+        background: var(--hoved-svak);
+        font-weight: 600;
+    }
+
+    select.felt option:checked:focus-visible {
+        outline: 2px solid var(--hoved);
+        outline-offset: -2px;
+    }
+
+    select.felt option::checkmark {
+        order: 1;
+        margin-left: auto;
+        color: var(--hoved);
+    }
 }
 
 .fl {
@@ -691,7 +834,7 @@ textarea.felt {
 
 .hint {
     color: var(--varsel);
-    font-size: 14px;
+    font-size: var(--str-vanlig);
 }
 
 .switch-label {
@@ -699,7 +842,7 @@ textarea.felt {
     align-items: center;
     gap: 9px;
     min-height: 32px;
-    font-size: 14px;
+    font-size: var(--str-vanlig);
     font-weight: 500;
     white-space: nowrap;
     cursor: pointer;
@@ -775,6 +918,30 @@ textarea.felt {
     align-self: end;
     flex: 0 1 auto;
     min-width: 0;
+    position: relative;
+    isolation: isolate;
+    anchor-scope: --valgt-fag;
+}
+
+/* Fanen bak det valgte faget, med samme strek og glid som i hovedmenyen. Skyggen skal ikke falle ned på arket. */
+.faner:has(.valgt)::before {
+    content: "";
+    position: absolute;
+    position-anchor: --valgt-fag;
+    top: 0;
+    bottom: 0;
+    left: anchor(left);
+    width: anchor-size(width);
+    z-index: -1;
+    border: 1px solid var(--linje);
+    border-top-color: transparent;
+    border-bottom: 0;
+    border-radius: 10px 10px 0 0;
+    background: linear-gradient(var(--toppstrek), var(--toppstrek)) top / 100% 2px no-repeat border-box, var(--flate);
+    box-shadow: 0 -3px 14px -3px var(--faneskygge), 0 0 4px -1px var(--faneskygge);
+    clip-path: inset(-20px -20px 0);
+    pointer-events: none;
+    transition: left var(--glid), width var(--glid);
 }
 
 .fane {
@@ -786,21 +953,25 @@ textarea.felt {
     border-bottom: 0;
     border-radius: var(--rund-stor) var(--rund-stor) 0 0;
     color: var(--dempet);
-    font-size: 14.5px;
+    font-size: var(--str-vanlig);
     font-weight: 500;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    /* Skyggen skal synes over og ved siden av fanen, men ikke falle ned på arket. */
+    clip-path: inset(-20px -20px 0);
+    transition: color .15s, background-color .15s, box-shadow .15s;
 }
 
-.fane:hover {
+.fane:hover:not(.valgt) {
+    background: color-mix(in srgb, var(--flate) 55%, transparent);
+    box-shadow: 0 -1px 8px -2px var(--faneskygge);
     color: var(--tekst);
 }
 
 .fane.valgt {
+    anchor-name: --valgt-fag;
     flex-shrink: 0;
-    background: var(--flate);
-    border-color: var(--linje);
     color: var(--tekst);
     font-weight: 600;
 }
@@ -910,7 +1081,7 @@ textarea.felt {
 .ust {
     display: flex;
     justify-content: center;
-    font-size: 13px;
+    font-size: var(--str-liten);
     line-height: 1.35;
     white-space: nowrap;
     color: var(--dempet);
@@ -977,7 +1148,7 @@ textarea.felt {
     padding: 6px 14px 0;
     color: var(--feil);
     font-weight: 500;
-    font-size: 14px;
+    font-size: var(--str-vanlig);
 }
 
 .uke-feil:empty {
@@ -1008,7 +1179,7 @@ textarea.felt {
     padding: 0 10px;
     border-radius: var(--rund);
     text-align: left;
-    font-size: 14.5px;
+    font-size: var(--str-vanlig);
     white-space: nowrap;
 }
 
@@ -1017,7 +1188,7 @@ textarea.felt {
 }
 
 .uke-liste small {
-    font-size: 13px;
+    font-size: var(--str-liten);
     color: var(--dempet);
 }
 
@@ -1120,7 +1291,7 @@ textarea.felt {
 .col-header {
     padding: 9px 18px 0;
     color: var(--k);
-    font-size: 17px;
+    font-size: var(--str-felt);
     font-weight: 700;
     line-height: 1.3;
     letter-spacing: -.01em;
@@ -1131,7 +1302,7 @@ textarea.felt {
     width: 100%;
     min-height: clamp(220px, calc(100vh - 322px), 760px);
     padding: 8px 18px 20px;
-    font: 15.5px/1.6 var(--font);
+    font: var(--str-les)/1.6 var(--font);
     outline: 0;
 }
 
@@ -1142,11 +1313,6 @@ textarea.felt {
     border: 0;
     resize: none;
     font-weight: 500;
-}
-
-.tema::placeholder {
-    color: var(--dempet);
-    opacity: 1;
 }
 
 .stabel-rad {
@@ -1162,7 +1328,7 @@ textarea.felt {
     background: #1e293b;
     color: #fff;
     font-weight: 600;
-    font-size: 14.5px;
+    font-size: var(--str-vanlig);
 }
 
 /* --- QUILL --- */
@@ -1270,7 +1436,7 @@ textarea.felt {
 }
 
 .ql-snow .ql-tooltip input[type=text] {
-    font-size: 14px;
+    font-size: var(--str-vanlig);
     border-radius: 6px;
 }
 
@@ -1306,7 +1472,7 @@ textarea.felt {
 
 .emoji-cat-title {
     margin: 8px 0 4px;
-    font-size: 13px;
+    font-size: var(--str-liten);
     font-weight: 600;
     color: var(--dempet);
 }
@@ -1322,7 +1488,7 @@ textarea.felt {
 
 .emoji-popover .felt {
     width: 100%;
-    font-size: 14px;
+    font-size: var(--str-vanlig);
 }
 
 .emoji-liste {
@@ -1346,9 +1512,52 @@ textarea.felt {
     align-items: center;
     gap: 7px;
     padding-left: 4px;
-    font-size: 14px;
+    font-size: var(--str-vanlig);
     font-weight: 500;
     color: var(--ok);
+}
+
+/* Under arket: knappene til venstre, og hvor mange planer som er fullført, i midten. */
+.planbunn {
+    display: grid;
+    grid-template-columns: minmax(max-content, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 16px;
+}
+
+#ferdig-status {
+    display: grid;
+    gap: 5px;
+    min-width: 190px;
+    color: var(--dempet);
+    font-size: var(--str-liten);
+    font-weight: 500;
+    text-align: center;
+}
+
+.ferdig-strek {
+    height: 5px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--dempet) 28%, transparent);
+    overflow: hidden;
+}
+
+.ferdig-strek > span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--akt);
+    transition: width .3s;
+}
+
+#lagret-status:not(.feil) {
+    color: var(--dempet);
+    font-size: var(--str-liten);
+}
+
+#lagret-status .i {
+    width: 14px;
+    height: 14px;
 }
 
 .lagret.venter {
@@ -1394,7 +1603,7 @@ textarea.felt {
     background-color: #1e293b;
     color: #ffffff;
     font-weight: 600;
-    font-size: 14.5px;
+    font-size: 15px;
     line-height: 1.4;
 }
 
@@ -1584,31 +1793,97 @@ textarea.felt {
     min-width: 0;
 }
 
-.it .nr {
-    width: var(--ukebredde, 66px);
-    font-weight: 600;
+.it > .nr {
+    flex: 0 0 120px;
+}
+
+.utdrag {
+    margin-top: 3px;
+    font-size: var(--str-vanlig);
+}
+
+.it mark {
+    padding: 0 1px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--tema) 38%, var(--flate));
+    color: inherit;
 }
 
 .it-kort {
     padding: 0 16px 16px;
 }
 
-.timeline-item {
+/* --- ARKIV --- */
+.arkivvalg {
+    align-items: flex-end;
+    gap: 12px;
+}
+
+.arkivvalg .bred {
+    flex: 1 1 260px;
+}
+
+#tidslinje-liste {
     display: grid;
-    grid-template-columns: 130px minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 14px;
-    width: 100%;
-    min-height: 48px;
-    padding: 6px 16px;
-    text-align: left;
+    grid-template-columns: minmax(0, 1fr);
 }
 
-.timeline-item:hover {
-    background: var(--svev);
+/* Uka til venstre på en gjennomgående strek, planen til høyre. */
+.tl-uke {
+    display: grid;
+    grid-template-columns: 152px minmax(0, 1fr);
+    gap: 20px;
+    position: relative;
+    padding: 0 0 22px 22px;
 }
 
-.timeline-info {
+.tl-uke::before {
+    content: "";
+    position: absolute;
+    left: 5px;
+    top: 12px;
+    bottom: -12px;
+    width: 2px;
+    background: var(--linje);
+}
+
+.tl-uke:last-child::before {
+    display: none;
+}
+
+.tl-uke::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 6px;
+    width: 12px;
+    height: 12px;
+    border: 2px solid var(--hoved);
+    border-radius: 50%;
+    background: var(--bunn);
+}
+
+.tl-uke.denne::after {
+    background: var(--hoved);
+}
+
+/* Uka følger med mens man ruller forbi en lang plan. */
+.tl-info {
+    position: sticky;
+    top: 0;
+    display: grid;
+    gap: 2px;
+    justify-items: start;
+    align-self: start;
+}
+
+.tl-info .btn {
+    margin-top: 6px;
+}
+
+.tl-denne {
+    color: var(--hoved);
+    font-size: var(--str-liten);
     font-weight: 600;
 }
 
@@ -1617,7 +1892,7 @@ textarea.felt {
     padding: 10px 12px;
     background: var(--bunn);
     border-radius: var(--rund);
-    font-size: 14px;
+    font-size: var(--str-vanlig);
     overflow-wrap: anywhere;
     user-select: text;
 }
@@ -1651,7 +1926,7 @@ textarea.felt {
     grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
     gap: 14px 28px;
     width: 100%;
-    font-size: 14px;
+    font-size: var(--str-vanlig);
 }
 
 #licenses-container strong {
@@ -1676,7 +1951,7 @@ textarea.felt {
     overflow: auto;
     border: 1px solid var(--linje);
     border-radius: var(--rund);
-    font: 13px/1.5 var(--font);
+    font: var(--str-liten)/1.5 var(--font);
     white-space: pre-wrap;
     user-select: text;
 }
@@ -1789,11 +2064,11 @@ math-field::part(menu-toggle), math-field::part(virtual-keyboard-toggle) {
     height: 36px;
     padding: 0 3px;
     overflow: hidden;
-    font-size: 14px;
+    font-size: var(--str-vanlig);
 }
 
 .formel-gruppe .btn:has(.mtable, .mfrac) {
-    font-size: 11.5px;
+    font-size: 12px;
 }
 
 .formel-latex {
@@ -1802,7 +2077,7 @@ math-field::part(menu-toggle), math-field::part(virtual-keyboard-toggle) {
     align-items: center;
     gap: 10px;
     color: var(--dempet);
-    font-size: 14px;
+    font-size: var(--str-vanlig);
 }
 
 .formel-latex .felt {
@@ -1854,7 +2129,7 @@ math-field::part(menu-toggle), math-field::part(virtual-keyboard-toggle) {
     border: 1px solid var(--toppvalgt);
     border-radius: var(--rund);
     box-shadow: 0 8px 20px -10px rgba(0, 0, 0, .5);
-    font-size: 13.5px;
+    font-size: var(--str-liten);
     font-weight: 500;
     line-height: 1.4;
     pointer-events: none;
@@ -1866,43 +2141,96 @@ math-field::part(menu-toggle), math-field::part(virtual-keyboard-toggle) {
     right: 14px;
 }
 
-.fagfelt {
+#modal-fag .modal-content {
+    gap: 18px;
+}
+
+.fagdager {
+    --k: var(--akt);
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 150px;
-    gap: 12px;
+    gap: 7px;
 }
 
-.fagfelt .felt {
-    width: 100%;
+.fagdager.krav {
+    --k: var(--krav);
 }
 
-.day-selector {
+.fagtittel {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-weight: 500;
+}
+
+/* Forklaringen vises i hoverboksen når man peker på ikonet. */
+.info {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    color: var(--dempet);
+    cursor: help;
+}
+
+.info:hover {
+    color: var(--hoved);
+}
+
+.info .i {
+    width: 15px;
+    height: 15px;
+}
+
+.fagsprak {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    padding-top: 16px;
+    border-top: 1px solid var(--linje);
+}
+
+.fagsprak .felt {
+    min-width: 240px;
+}
+
+/* Samme kolonner i begge radene, så dagene står under hverandre. */
+.day-selector {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 6px;
-    margin-top: 5px;
 }
 
 .day-toggle {
-    min-height: 30px;
-    padding: 0 11px;
-    border: 1px solid color-mix(in srgb, var(--knapp) 88%, var(--trykk));
+    min-height: 34px;
+    padding: 0 4px;
+    border: 1px solid var(--linje);
     border-radius: var(--rund);
-    background: var(--knapp);
-    font-size: 13px;
+    color: var(--dempet);
+    font-size: var(--str-vanlig);
     font-weight: 600;
-    box-shadow: var(--knappskygge);
-    transition: background-color .15s;
+    transition: background-color .15s, border-color .15s;
+}
+
+.day-toggle:nth-child(6) {
+    grid-column: span 2;
 }
 
 .day-toggle:hover {
-    background: color-mix(in srgb, var(--knapp) 90%, var(--trykk));
+    background: var(--svev);
 }
 
+/* Samme farger som i Mine fag og i ukeplanen: grønt for aktivitet, oransje for arbeidskrav. */
 .day-toggle.selected, .day-toggle.selected-homework {
-    background: var(--hoved);
-    border-color: var(--hoved);
-    color: var(--hoved-tekst);
+    background: color-mix(in srgb, var(--k) 26%, var(--flate));
+    border-color: var(--k);
+    color: var(--tekst);
+}
+
+.day-toggle.selected:hover, .day-toggle.selected-homework:hover {
+    background: color-mix(in srgb, var(--k) 36%, var(--flate));
 }
 
 .valgkort {
@@ -1933,7 +2261,7 @@ button.valgkort {
 
 .valgkort small {
     display: block;
-    font-size: 13.5px;
+    font-size: var(--str-liten);
     color: var(--dempet);
 }
 
@@ -2041,7 +2369,7 @@ button.valgkort {
 .oppstart-valg .chip {
     padding: 3px 9px;
     border-radius: 99px;
-    font-size: 13px;
+    font-size: var(--str-vanlig);
     font-weight: 600;
 }
 
@@ -2078,7 +2406,7 @@ button.valgkort {
 
 /* Skriften settes her, ikke på raden, så kolonnene (i em) blir like brede som under. */
 .fag-hode > span {
-    font-size: 14px;
+    font-size: var(--str-vanlig);
     white-space: nowrap;
 }
 
@@ -2106,20 +2434,40 @@ button.valgkort {
     gap: 7px;
 }
 
-.dagrute span {
+.dagrute button {
     min-width: 2.4em;
     padding: 4px 6px;
     border-radius: 5px;
     color: var(--dempet);
-    font-size: 14px;
+    font-size: var(--str-vanlig);
     text-align: center;
     white-space: nowrap;
+    transition: background-color .15s;
 }
 
-.dagrute .valgt {
+.dagrute button:has(.i) {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.dagrute .i {
+    width: 16px;
+    height: 16px;
+}
+
+.dagrute button:hover {
+    background: var(--svev);
+}
+
+.dagrute [aria-pressed=true] {
     background: color-mix(in srgb, var(--k) 26%, var(--flate));
     color: var(--tekst);
     font-weight: 600;
+}
+
+.dagrute [aria-pressed=true]:hover {
+    background: color-mix(in srgb, var(--k) 36%, var(--flate));
 }
 
 /* Smalt vindu eller stor tekst: språket står fortsatt under «Endre». */
@@ -2138,7 +2486,7 @@ button.valgkort {
         gap: 3px;
     }
 
-    .dagrute span {
+    .dagrute button {
         min-width: 2.2em;
         padding-inline: 5px;
     }
@@ -2169,7 +2517,7 @@ button.valgkort {
 }
 
 .cl-card-title {
-    font-size: 16px;
+    font-size: var(--str-h3);
     font-weight: 650;
 }
 
@@ -2179,12 +2527,12 @@ button.valgkort {
     border-radius: var(--rund);
     background: var(--hoved);
     color: var(--hoved-tekst);
-    font-size: 13px;
+    font-size: var(--str-liten);
     font-weight: 500;
 }
 
 .cl-card-date {
-    font-size: 14px;
+    font-size: var(--str-vanlig);
     color: var(--dempet);
 }
 
@@ -2205,7 +2553,7 @@ button.valgkort {
 }
 
 .cl-badge {
-    font-size: 13.5px;
+    font-size: var(--str-liten);
     font-weight: 600;
     line-height: 1.65;
     color: var(--dempet);
@@ -2268,7 +2616,7 @@ button.valgkort {
 .v3-punkter p, #v3-lagring p {
     margin-top: 2px;
     color: var(--dempet);
-    font-size: 14.5px;
+    font-size: var(--str-vanlig);
 }
 
 #v3-lagring {
@@ -2323,7 +2671,7 @@ button.valgkort {
 }
 
 #notification-submessage {
-    font-size: 14px;
+    font-size: var(--str-vanlig);
     color: var(--dempet);
 }
 
@@ -2382,6 +2730,10 @@ button.valgkort {
         display: none;
     }
 
+    .nb {
+        padding: 4px 11px 0;
+    }
+
     .brand {
         margin-right: 10px;
     }
@@ -2391,67 +2743,5 @@ button.valgkort {
     *, ::before, ::after {
         animation: none !important;
         transition: none !important;
-    }
-}
-
-/* --- UTSKRIFT (PDF-rapport) --- */
-#print-area {
-    display: none;
-}
-
-@media print {
-    body {
-        display: block;
-        height: auto;
-        overflow: visible;
-        background: #fff;
-    }
-
-    body > *:not(#print-area) {
-        display: none !important;
-    }
-
-    #print-area {
-        display: block;
-        color: #000;
-    }
-
-    #print-area .pdf-topp {
-        gap: 11px;
-        margin-bottom: 16px;
-    }
-
-    #print-area .pdf-topp svg {
-        width: 34px;
-        height: 34px;
-    }
-
-    #print-area .pdf-tittel {
-        font-size: 20px;
-    }
-
-    #print-area .pdf-datoer {
-        font-size: 11.5px;
-    }
-
-    #print-area .preview-card {
-        break-inside: avoid;
-        font-size: 10px;
-        print-color-adjust: exact;
-        -webkit-print-color-adjust: exact;
-    }
-
-    #print-area .preview-header {
-        padding: 3px 12px;
-        font-size: 10px;
-    }
-
-    #print-area .preview-section {
-        padding: 6px 12px 10px;
-    }
-
-    #print-area .preview-h {
-        font-size: 11px;
-        margin-bottom: 3px;
     }
 }

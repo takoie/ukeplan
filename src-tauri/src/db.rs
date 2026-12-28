@@ -268,11 +268,3 @@ pub struct PeriodeInfo {
     #[serde(rename = "sluttUke")]
     pub slutt_uke: i64,
 }
-
-#[derive(Debug, Serialize)]
-pub struct TidslinjeItem {
-    pub uke: i64,
-    #[serde(rename = "år")]
-    pub ar: i64,
-    pub tema: Option<String>,
-}

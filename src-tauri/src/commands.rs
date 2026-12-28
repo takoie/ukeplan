@@ -1,6 +1,12 @@
-use crate::db::{self, Fag, Plan, TidslinjeItem};
+use crate::db::{self, Fag, Plan, PlanStabel};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
+
+/// Sant når programmet kjører med «tauri dev», og ikke er en installert utgave.
+#[tauri::command]
+pub fn er_dev() -> bool {
+    tauri::is_dev()
+}
 
 #[tauri::command]
 pub fn get_db_path() -> String {
@@ -104,7 +110,10 @@ pub fn lagre_nytt_fag(
 ) -> Result<(), String> {
     let conn = db::get_connection().map_err(|e| e.to_string())?;
     conn.execute(
-        "INSERT OR REPLACE INTO fag (navn, dager, leksedager, skoleaar, sprak) VALUES (?1, ?2, ?3, ?4, ?5)",
+        // Oppdaterer raden der den står. REPLACE ville gitt ny rowid, og faget hoppet øverst i lista.
+        "INSERT INTO fag (navn, dager, leksedager, skoleaar, sprak) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(navn) DO UPDATE SET dager=excluded.dager, leksedager=excluded.leksedager,
+         skoleaar=excluded.skoleaar, sprak=excluded.sprak",
         params![
             navn,
             serde_json::to_string(&dager).unwrap_or_else(|_| "null".to_string()),
@@ -140,30 +149,23 @@ pub fn endre_navn_fag(gammelt_navn: String, nytt_navn: String) -> Result<(), Str
     if exists.is_some() {
         return Err("Navnet finnes allerede".to_string());
     }
-    let cols: Option<(Option<String>, Option<String>, Option<String>, Option<String>)> = conn
-        .query_row(
-            "SELECT dager, leksedager, skoleaar, sprak FROM fag WHERE navn=?1",
-            params![gammelt_navn],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    // Faget og ukeplanene får nytt navn samlet, ellers ingen av dem.
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let endret = tx
+        .execute(
+            "UPDATE fag SET navn=?1 WHERE navn=?2",
+            params![nytt_navn, gammelt_navn],
         )
-        .optional()
         .map_err(|e| e.to_string())?;
-    let (dager, leksedager, skoleaar, sprak) = cols.ok_or_else(|| "Fant ikke fag".to_string())?;
-    let sprak = sprak
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "Bokmål".to_string());
-    conn.execute(
-        "INSERT INTO fag (navn, dager, leksedager, skoleaar, sprak) VALUES (?1,?2,?3,?4,?5)",
-        params![nytt_navn, dager, leksedager, skoleaar, sprak],
-    )
-    .map_err(|e| e.to_string())?;
-    conn.execute(
+    if endret == 0 {
+        return Err("Fant ikke fag".to_string());
+    }
+    tx.execute(
         "UPDATE planer SET fag=?1 WHERE fag=?2",
         params![nytt_navn, gammelt_navn],
     )
     .map_err(|e| e.to_string())?;
-    conn.execute("DELETE FROM fag WHERE navn=?1", params![gammelt_navn])
-        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -332,88 +334,53 @@ pub fn hent_forrige_plan(uke: i64, ar: i64, fag: String) -> Result<Option<Plan>,
     Ok(None)
 }
 
+const PLAN_STABEL_SQL: &str = "SELECT p.id, p.uke, p.år, p.fag, p.tema, p.aktivitet, p.arbeidskrav, p.periode_id,
+            (SELECT MIN(q.uke) FROM planer q WHERE q.fag = p.fag AND q.år = p.år AND q.periode_id = p.periode_id),
+            (SELECT MAX(q.uke) FROM planer q WHERE q.fag = p.fag AND q.år = p.år AND q.periode_id = p.periode_id)
+     FROM planer p";
+
+fn map_plan_stabel(row: &rusqlite::Row) -> rusqlite::Result<PlanStabel> {
+    Ok(PlanStabel {
+        id: row.get(0)?,
+        uke: row.get(1)?,
+        ar: row.get(2)?,
+        fag: row.get(3)?,
+        tema: row.get(4)?,
+        aktivitet: row.get(5)?,
+        arbeidskrav: row.get(6)?,
+        periode_id: row.get(7)?,
+        periode_start: row.get(8)?,
+        periode_slutt: row.get(9)?,
+    })
+}
+
 /// Planer for et ukeintervall i stigende rekkefølge, med periodetilhørighet
 /// (hele periodens intervall, også utenfor det etterspurte området).
 #[tauri::command]
-pub fn hent_planer_stabel(fag: String, aar: i64, start: i64, slutt: i64) -> Result<Vec<db::PlanStabel>, String> {
+pub fn hent_planer_stabel(fag: String, aar: i64, start: i64, slutt: i64) -> Result<Vec<PlanStabel>, String> {
     let conn = db::get_connection().map_err(|e| e.to_string())?;
     let mut stmt = conn
-        .prepare(
-            "SELECT p.id, p.uke, p.år, p.fag, p.tema, p.aktivitet, p.arbeidskrav, p.periode_id,
-                    (SELECT MIN(q.uke) FROM planer q WHERE q.fag = p.fag AND q.år = p.år AND q.periode_id = p.periode_id),
-                    (SELECT MAX(q.uke) FROM planer q WHERE q.fag = p.fag AND q.år = p.år AND q.periode_id = p.periode_id)
-             FROM planer p
-             WHERE p.fag=?1 AND p.år=?2 AND p.uke >= ?3 AND p.uke <= ?4
-             ORDER BY p.uke ASC",
-        )
+        .prepare(&format!("{PLAN_STABEL_SQL} WHERE p.fag=?1 AND p.år=?2 AND p.uke >= ?3 AND p.uke <= ?4 ORDER BY p.uke"))
         .map_err(|e| e.to_string())?;
     let result = stmt
-        .query_map(params![fag, aar, start, slutt], |row| {
-            Ok(db::PlanStabel {
-                id: row.get(0)?,
-                uke: row.get(1)?,
-                ar: row.get(2)?,
-                fag: row.get(3)?,
-                tema: row.get(4)?,
-                aktivitet: row.get(5)?,
-                arbeidskrav: row.get(6)?,
-                periode_id: row.get(7)?,
-                periode_start: row.get(8)?,
-                periode_slutt: row.get(9)?,
-            })
-        })
+        .query_map(params![fag, aar, start, slutt], map_plan_stabel)
         .map_err(|e| e.to_string())?
         .collect::<Result<_, _>>()
         .map_err(|e| e.to_string());
     result
 }
 
+/// Alle planene i et fag, fra alle skoleår, i stigende rekkefølge. Søk og tidslinje filtrerer selv.
 #[tauri::command]
-pub fn sok_planer(fag: String, q: String) -> Result<Vec<Plan>, String> {
-    let conn = db::get_connection().map_err(|e| e.to_string())?;
-    let trimmed = q.trim();
-    let mut planer = Vec::new();
-    if trimmed.is_empty() {
-        let mut stmt = conn
-            .prepare("SELECT id, uke, år, fag, tema, aktivitet, arbeidskrav FROM planer WHERE fag=?1 ORDER BY år DESC, uke DESC")
-            .map_err(|e| e.to_string())?;
-        let rows = stmt.query_map(params![fag], map_plan).map_err(|e| e.to_string())?;
-        for r in rows {
-            planer.push(r.map_err(|e| e.to_string())?);
-        }
-    } else {
-        let like = format!("%{}%", trimmed);
-        let mut stmt = conn
-            .prepare(
-                "SELECT id, uke, år, fag, tema, aktivitet, arbeidskrav FROM planer WHERE fag=?1 AND (tema LIKE ?2 OR aktivitet LIKE ?2 OR arbeidskrav LIKE ?2) ORDER BY år DESC, uke DESC",
-            )
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map(params![fag, like], map_plan)
-            .map_err(|e| e.to_string())?;
-        for r in rows {
-            planer.push(r.map_err(|e| e.to_string())?);
-        }
-    }
-    Ok(planer)
-}
-
-#[tauri::command]
-pub fn hent_tidslinje(fag: String) -> Result<Vec<TidslinjeItem>, String> {
+pub fn hent_planer_for_fag(fag: String) -> Result<Vec<PlanStabel>, String> {
     let conn = db::get_connection().map_err(|e| e.to_string())?;
     let mut stmt = conn
-        .prepare("SELECT uke, år, tema FROM planer WHERE fag=?1 ORDER BY år DESC, uke DESC")
+        .prepare(&format!("{PLAN_STABEL_SQL} WHERE p.fag=?1 ORDER BY p.år, p.uke"))
         .map_err(|e| e.to_string())?;
     let result = stmt
-        .query_map(params![fag], |row| {
-            Ok(TidslinjeItem {
-                uke: row.get(0)?,
-                ar: row.get(1)?,
-                tema: row.get(2)?,
-            })
-        })
+        .query_map(params![fag], map_plan_stabel)
         .map_err(|e| e.to_string())?
-        .collect::<Result<Vec<_>, _>>()
+        .collect::<Result<_, _>>()
         .map_err(|e| e.to_string());
     result
 }
