@@ -1,20 +1,15 @@
-const { spawnSync, execSync } = require('child_process');
+const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
 const repoDir = __dirname;
 
-// 1. Kill any running instances
-try {
-    execSync('taskkill /F /IM ukeplanlager.exe /IM cargo.exe /IM rustc.exe /T', { stdio: 'ignore' });
-} catch (e) { }
-
-// 2. Run copy_icons.js (klargjør dist/ og vendor/)
+// 1. Run copy_icons.js (klargjør dist/ og vendor/)
 console.log('\n--- Klargjør dist... ---');
 spawnSync('node', ['copy_icons.js'], { cwd: repoDir, stdio: 'inherit', shell: true });
 
-// 3. Setup environment and signing keys
+// 2. Setup environment and signing keys. Egen target-mappe, så dev-versjonen kan kjøre mens det bygges.
 const env = { ...process.env };
 env.CARGO_TARGET_DIR = path.join(repoDir, 'src-tauri', 'target_build');
 

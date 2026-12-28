@@ -41,7 +41,7 @@ Kjør i terminalen:
 npm run build:exe
 ```
 
-Dette lukker programmet hvis det kjører, klargjør `dist/`, kompilerer Tauri/Rust-koden (inkludert det innebygde SQLite-databaselaget), signerer med nøkkelen fra `~/.tauri-keys/` og genererer:
+Programmet og dev-versjonen kan stå åpne imens. Kommandoen klargjør `dist/`, kompilerer Tauri/Rust-koden (inkludert det innebygde SQLite-databaselaget), signerer med nøkkelen fra `~/.tauri-keys/` og genererer:
 - `src-tauri/target_build/release/bundle/nsis/UkeplanLager_<VERSJON>_x64-setup.exe` (NSIS-installer)
 - `src-tauri/target_build/release/bundle/nsis/UkeplanLager_<VERSJON>_x64-setup.exe.sig` (kryptografisk signatur)
 - `latest.json` (kopiert til rotmappen for sømløs in-app-oppdatering)
